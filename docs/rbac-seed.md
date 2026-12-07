@@ -57,8 +57,8 @@ separate from the existing `0.1.0` source and lock.
 
 If the target cannot establish trusted membership, do not apply the binding as
 an access grant. Keep cluster-wide and namespace-scoped grants distinct and
-review the scope of each binding. The production baseline is a separate,
-unapproved proposal in [Prospective production RBAC baseline](rbac-production-baseline.md);
+review the scope of each binding. A separate production baseline proposal is
+under review in [GitStore PR #657](https://github.com/gitstore-dev/GitStore/pull/657);
 it is not included in either demo package.
 
 ## Shared v2 package
