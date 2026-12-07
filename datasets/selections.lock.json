@@ -41,7 +41,7 @@
     "upstream_schema_path": "schemas/catalog.gitstore.dev/v1beta1/category.schema.json",
     "vendored_schema_path": "schemas/category.schema.json"
   },
-  "dataset_version": "0.1.0",
+  "dataset_version": "0.2.0",
   "default_selection": "starter",
   "dependency_closure": "all ancestors and local navigation targets included",
   "format_version": 1,
