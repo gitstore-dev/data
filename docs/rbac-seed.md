@@ -2,8 +2,9 @@
 
 This guide covers the RBAC demo payload and consumer handoff. The current
 shared package format is `gitstore.seed/v2`, with dataset name `demo-rbac` and
-selection `demo`. The older, separate `gitstore.rbac-seed/v1` format remains
-documented below for compatibility; its selection is `demo-rbac`. Both use
+selection `demo`. The separate `gitstore.rbac-seed/v1` format is also
+documented below; its selection is `demo-rbac`. Neither format is described
+here as deprecated. Both use
 resource API `rbac.authorization.gitstore.dev/v1beta1`. The data repository
 can build and verify these packages; the current CLI seed reader does not
 support RBAC or shared v2.
@@ -19,7 +20,7 @@ Demo roles are examples, not a production authorization policy. Review each
 role's actual rules and scope against least privilege before use; do not assume
 that a role name fully describes its effective permissions.
 
-The legacy source under `datasets/rbac-demo/` remains dataset version `0.1.0`
+The existing source under `datasets/rbac-demo/` remains dataset version `0.1.0`
 and uses namespace-scoped resources, not cluster-wide roles or bindings:
 
 | Resource | Name | Purpose |
@@ -32,8 +33,9 @@ effective namespace and scope; confirm the bundle requirements and target
 deployment before use.
 
 Group subjects are exact identifiers, not identity records. **Bindings create
-no users or groups** and do not assign group membership. The legacy `0.1.0`
-subject is the bare `demo-readers`; the v2 `0.2.0` subject is
+no users or groups** and do not assign group membership. The existing dataset
+`0.1.0` subject is the bare `demo-readers`; the future shared-v2 dataset
+`0.2.0` subject is
 `system:group:demo-readers`. On the pinned GitStore/Kratos path, that prefixed
 name is a trusted directory-group mapping, not a standardized group instance.
 The directory must provide and map the exact group name. The prefix does not
@@ -44,13 +46,14 @@ quickstart identity overlay alone is not evidence that Kratos or OPA is selected
 Group names are exact and case-sensitive; do not rewrite subjects or infer
 effective membership from profile data.
 
-The published root release `v0.2.0` remains unchanged: its demo dataset is
-`0.1.0`, its requirements list contains bare `demo-readers`, its archive digest
+The published root release `v0.2.0` remains unchanged: its demo bundle uses
+the shared `gitstore.seed/v2` format with dataset version `0.1.0`, its
+requirements list contains bare `demo-readers`, its archive digest
 is `sha256:dd4e3da88d95b32a22b079cea6e57a7743a7bd789c51879c3e2ea41e1060a94a`,
 and its OCI manifest digest is
 `sha256:2824dfd4bef2432aa0e0a83e74c733811af1f9a56206dabd1dfd3eb684b6f6ce`.
 Do not rebuild or replace those assets. The future v2 source and its lock are
-separate from the legacy source and lock.
+separate from the existing `0.1.0` source and lock.
 
 If the target cannot establish trusted membership, do not apply the binding as
 an access grant. Keep cluster-wide and namespace-scoped grants distinct and
@@ -65,12 +68,13 @@ contract, including all `bundle.json` and `dataset.json` fields, resource
 inventory, ordering, allowlisted resource profiles, requirements, package
 bounds and preflight, is in [Shared seed bundle v2](seed-bundle-v2.md).
 The v2 dataset name is `demo-rbac`, while the v2 selection is `demo`; do not
-confuse these with the legacy v1 RBAC selection described below.
+confuse these with the `gitstore.rbac-seed/v1` selection described below.
 
 The future demo source is dataset version `0.2.0` in
 `datasets/rbac-demo-v2.json`, with its resource files under `resources/access/`
-and digest lock in `datasets/rbac-demo-v2.lock.json`. The older source,
-`datasets/rbac-demo.json`, remains at version `0.1.0` for legacy compatibility.
+and digest lock in `datasets/rbac-demo-v2.lock.json`. The existing source,
+`datasets/rbac-demo.json`, remains at version `0.1.0` for the separate RBAC
+v1 format and the published release's tagged source.
 The v2 package's `requirements.groups` is derived from its exact
 `system:group:demo-readers` subject. This is only an identifier for the
 documented trusted directory-group path; it does not create or enroll a group.
@@ -85,7 +89,7 @@ Build and verify locally from committed inputs:
 
 After an intentional v2 source or dataset-version change, regenerate both
 metadata inventory and lock with
-`.venv/bin/python tools/rbac_demo_v2.py lock`. The legacy dataset keeps its
+`.venv/bin/python tools/rbac_demo_v2.py lock`. The existing v1 dataset keeps its
 separate `.venv/bin/python tools/rbac_demo.py lock` command and unchanged v1
 verification rules.
 
@@ -94,7 +98,7 @@ target and not an import. Require an independently approved archive or OCI
 manifest digest; the lock hash embedded in the bundle is provenance, not a
 trust anchor.
 
-## Legacy `gitstore.rbac-seed/v1` bundle contract
+## `gitstore.rbac-seed/v1` bundle contract
 
 The package is data-only: no scripts, executables, credentials, user or group
 records are included. Its OCI image manifest uses schema version 2, media type

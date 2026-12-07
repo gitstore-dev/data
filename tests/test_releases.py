@@ -61,7 +61,7 @@ class PublishedV020OfflineResumeTests(unittest.TestCase):
         }
         self.assertEqual(self.pinned["assets"], actual)
 
-    def test_published_v020_legacy_assets_resume_without_rebuild(self):
+    def test_published_v020_assets_resume_without_rebuild(self):
         github = FakeGitHub(self.spec)
         github.value = {"id": 20, "tag_name": self.spec["tag"], "draft": False}
         for index, (name, _identity) in enumerate(self.pinned["assets"].items(), start=1):

@@ -30,7 +30,7 @@ class RbacDemoV2Tests(unittest.TestCase):
         }
         self.inputs["LICENSE"] = ROOT / "LICENSE"
 
-    def test_versioned_source_is_locked_separately_from_legacy(self):
+    def test_versioned_source_is_locked_separately_from_v1_source(self):
         rbac_demo_v2.verify_lock(self.snapshot)
         self.assertEqual("0.2.0", self.metadata["dataset_version"])
         self.assertEqual(
@@ -38,8 +38,8 @@ class RbacDemoV2Tests(unittest.TestCase):
             yaml.safe_load((ROOT / rbac_demo_v2.BINDING_PATH).read_bytes())["spec"]["subjects"],
         )
         self.assertEqual("0.1.0", rbac_demo.snapshot()["dataset_version"])
-        legacy_binding = ROOT / "datasets/rbac-demo/demo-repository-reader-binding.yaml"
-        self.assertIn(b"name: demo-readers", legacy_binding.read_bytes())
+        v1_binding = ROOT / "datasets/rbac-demo/demo-repository-reader-binding.yaml"
+        self.assertIn(b"name: demo-readers", v1_binding.read_bytes())
 
     def test_v2_package_uses_trusted_directory_group_and_v2_profile_paths(self):
         lock = (ROOT / rbac_demo_v2.LOCK_PATH).read_bytes()
@@ -55,12 +55,12 @@ class RbacDemoV2Tests(unittest.TestCase):
             {item["path"] for item in bundle["files"] if item["path"].startswith("resources/")},
         )
 
-    def test_future_binding_is_not_a_legacy_format_mutation(self):
-        legacy_metadata = rbac_demo.snapshot()
-        legacy_binding = ROOT / "datasets/rbac-demo/demo-repository-reader-binding.yaml"
+    def test_future_binding_does_not_change_v1_source(self):
+        v1_metadata = rbac_demo.snapshot()
+        v1_binding = ROOT / "datasets/rbac-demo/demo-repository-reader-binding.yaml"
         future_binding = ROOT / rbac_demo_v2.BINDING_PATH
-        self.assertNotEqual(legacy_binding.read_bytes(), future_binding.read_bytes())
-        self.assertEqual("0.1.0", legacy_metadata["dataset_version"])
+        self.assertNotEqual(v1_binding.read_bytes(), future_binding.read_bytes())
+        self.assertEqual("0.1.0", v1_metadata["dataset_version"])
 
 
 if __name__ == "__main__":

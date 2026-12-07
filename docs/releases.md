@@ -67,7 +67,7 @@ signed release is reused verbatim and does not depend on a later builder profile
 1. Merge reviewed changes using Conventional Commits. Release Please maintains
    the version PR, changelog, `version.txt`, `.release-please-manifest.json`, and
    the category dataset version in both definitions and selection lock. The
-   RBAC dataset versions are independent of the release version. The legacy
+   RBAC dataset versions are independent of the release version. The existing
    `datasets/rbac-demo.json` and `datasets/rbac-demo.lock.json` remain a
    separate v1 compatibility source. Future shared-v2 demo changes use
    `datasets/rbac-demo-v2.json` and `datasets/rbac-demo-v2.lock.json`; after an
@@ -76,8 +76,8 @@ signed release is reused verbatim and does not depend on a later builder profile
    same reviewed change. Do not rewrite the published root `v0.2.0` assets; a
    later root release carries future RBAC source. Release automation validates
    the source lock belonging to the tagged format and supports older tags that
-   still have only the legacy lock. Do not change the separate Shopify taxonomy
-   version.
+   still have only the existing `rbac-demo.lock.json`. Do not change the
+   separate Shopify taxonomy version.
 2. Review and merge the Release Please PR. It creates the matching tag and draft
    release, then automatically dispatches publication from `main`. Any configured
    `data-release` environment approval still applies.
@@ -294,7 +294,7 @@ claimed as locally exercised. No live release is published by these tests.
 
 The optional `PublishedV020OfflineResumeTests` replays the **actual** published
 `v0.2.0` bytes without retaining its archives in Git. Its fixture pins the
-tagged source commit, legacy RBAC lock selection, and SHA-256/size of every
+tagged source commit, its RBAC source lock selection, and SHA-256/size of every
 release asset. To run it offline, provide a local Git checkout containing
 `v0.2.0` and `origin/main`, plus a directory with all nine assets from that
 release. Provision those caches once (these commands require network access):
@@ -326,6 +326,7 @@ GITSTORE_DATA_V020_ASSETS="$ASSETS" \
 
 The test itself performs no network or registry calls; the pinned asset verifier
 checks byte identity (including `provenance.jsonl`) while the GitHub/registry
-adapters are local fakes. This is a digest-pinned legacy resume regression, not a
-replacement for cryptographic attestation verification. Acquisition and
-cryptographic verification of the released provenance remain separate steps.
+adapters are local fakes. This is a digest-pinned published-release resume
+regression, not a replacement for cryptographic attestation verification.
+Acquisition and cryptographic verification of the released provenance remain
+separate steps.
