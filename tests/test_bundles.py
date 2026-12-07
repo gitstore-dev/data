@@ -126,7 +126,7 @@ class BundleTests(unittest.TestCase):
     def test_unsupported_format_is_rejected_before_extraction(self):
         entries = self.entries()
         manifest = json.loads(entries[0][1])
-        manifest["package_format"] = "gitstore.seed/v2"
+        manifest["package_format"] = "gitstore.seed/v3"
         content = bundles.encoded(manifest)
         entries[0] = bundles.header("bundle.json", len(content)), content
         path, checksum = self.repack(entries)

@@ -22,6 +22,9 @@ from release_api import GitHub, REPO
 WORKFLOW = ".github/workflows/release.yml"
 REGISTRY = "ghcr.io/gitstore-dev/data"
 RELEASE_FORMAT = "gitstore.seed.release/v1"
+RELEASE_FORMAT_V2 = "gitstore.seed.release/v2"
+CATEGORY_REGISTRY = "ghcr.io/gitstore-dev/category"
+RBAC_REGISTRY = "ghcr.io/gitstore-dev/rbac"
 PROVENANCE = "provenance.jsonl"
 MAX_PROOF = 16 * 1024 * 1024
 BASE_METADATA = {"release.json", "SHA256SUMS"}
@@ -56,17 +59,46 @@ def source_spec(tag):
     require(lock["source"] == json.loads(git("show", commit + ":source.lock.json")), "source and selection locks differ")
     require(all(definitions["selections"][name][key] == lock["selections"][name][key]
                 for name in ("starter", "full") for key in ("resources", "roots")), "selection definitions and lock differ")
-    return {"tag": tag, "version": tag[1:], "commit": commit, "lock_sha256": sha256(lock_bytes), "lock": lock}
+    spec = {"tag": tag, "version": tag[1:], "commit": commit, "lock_sha256": sha256(lock_bytes), "lock": lock}
+    if git("ls-tree", "--name-only", commit, "--", "release-format.json").strip():
+        marker = json.loads(git("show", commit + ":release-format.json"))
+        require(marker == {"format": RELEASE_FORMAT_V2}, "unsupported tagged release format")
+        rbac_lock_bytes = git("show", commit + ":datasets/rbac-demo.lock.json")
+        rbac_lock = json.loads(rbac_lock_bytes)
+        rbac_metadata_bytes = git("show", commit + ":datasets/rbac-demo.json")
+        rbac_metadata = json.loads(rbac_metadata_bytes)
+        require(rbac_lock["snapshot"]["dataset_version"] == rbac_metadata["version"],
+                "RBAC lock and dataset version differ")
+        entries = [item for item in rbac_lock["snapshot"]["inventory"] if item["path"] == "datasets/rbac-demo.json"]
+        require(len(entries) == 1, "RBAC lock metadata entry missing or duplicated")
+        metadata_entry = entries[0]
+        require(metadata_entry["sha256"] == sha256(rbac_metadata_bytes)
+                and metadata_entry["bytes"] == len(rbac_metadata_bytes), "RBAC metadata differs from lock")
+        spec.update(format=RELEASE_FORMAT_V2, rbac_lock=rbac_lock,
+                    rbac_version=rbac_metadata["version"], rbac_lock_sha256=sha256(rbac_lock_bytes))
+    return spec
 
 
-def names(version):
-    return {selection: {"archive": f"gitstore-categories-{version}-{selection}.tar.gz",
+def names(version, release_format=RELEASE_FORMAT):
+    result = {selection: {"archive": f"gitstore-categories-{version}-{selection}.tar.gz",
                         "manifest": f"gitstore-categories-{version}-{selection}.oci.json"}
             for selection in ("starter", "full")}
+    if release_format == RELEASE_FORMAT_V2:
+        result["demo"] = {"archive": f"gitstore-rbac-{version}-demo.tar.gz",
+                          "manifest": f"gitstore-rbac-{version}-demo.oci.json"}
+    return result
 
 
-def asset_names(version):
-    return BASE_METADATA | {PROVENANCE} | {name for pair in names(version).values() for name in pair.values()}
+def asset_names(version, release_format=RELEASE_FORMAT):
+    return BASE_METADATA | {PROVENANCE} | {name for pair in names(version, release_format).values() for name in pair.values()}
+
+
+def release_format(spec):
+    return spec.get("format", RELEASE_FORMAT)
+
+
+def selections(spec):
+    return tuple(names(spec["version"], release_format(spec)))
 
 
 def asset_limit(name):
@@ -100,6 +132,12 @@ class Registry:
         require(type(result["exists"]) is bool, "invalid registry probe")
         return bundles.digest(result["digest"]) if result["exists"] else None
 
+    def for_selection(self, selection):
+        return Registry(self.helper, RBAC_REGISTRY if selection == "demo" else CATEGORY_REGISTRY)
+
+    def promote(self, tag, digest, previous):
+        self.run("promote", tag, "--digest", digest, "--previous", previous or "")
+
     def publish(self, layout, tag, digest):
         self.run("publish", tag, "--layout", str(layout), "--digest", digest)
 
@@ -117,6 +155,51 @@ class Registry:
 
 def verify_layout(layout, spec, selection):
     bundle = bundles.verify_package(layout)
+    if release_format(spec) == RELEASE_FORMAT_V2:
+        require(bundle["package_format"] == "gitstore.seed/v2" and bundle["source"]["commit"] == spec["commit"],
+                "bundle format or source differs from release tag")
+        version = spec["rbac_version"] if selection == "demo" else spec["version"]
+        name = "demo-rbac" if selection == "demo" else "shopify-categories"
+        require(bundle["dataset"]["name"] == name and bundle["dataset"]["version"] == version
+                and bundle["dataset"]["selection"] == selection, "bundle dataset identity differs from tagged source")
+        lock_hash = spec["rbac_lock_sha256"] if selection == "demo" else spec["lock_sha256"]
+        require(bundle["provenance"]["lock_sha256"] == lock_hash, "bundle lock differs from tagged source")
+        if selection != "demo":
+            expected = spec["lock"]["selections"][selection]
+            require(all(bundle["resources"][key] == expected[key] for key in ("resources", "manifest_bytes")),
+                    "resource inventory differs from source")
+            documents, metadata = {}, None
+            with tarfile.open(layout / "seed.tar.gz", "r:gz") as archive:
+                for member in archive:
+                    if member.name == "dataset.json":
+                        metadata = bundles.json_value(archive.extractfile(member).read())
+                    elif member.name.startswith("categories/"):
+                        text = archive.extractfile(member).read().decode("utf-8")
+                        parts = text.split("---\n", 2)
+                        require(len(parts) == 3, "invalid category frontmatter")
+                        document = bundles.yaml.load(parts[1], Loader=getattr(bundles.yaml, "CSafeLoader", bundles.yaml.SafeLoader))
+                        documents[member.name] = document
+            require(metadata is not None, "category inventory missing")
+            original = []
+            for record in metadata["inventory"]:
+                document = documents[record["path"]]
+                name = record["name"]
+                require(name.startswith("shopify-"), "invalid category name")
+                parent = document["spec"].get("parentRef")
+                original.append({"id": name[len("shopify-"):], "name": name, "title": document["spec"]["title"],
+                                 "path": record["path"], "parent": parent["name"] if parent else None,
+                                 "bytes": record["bytes"], "sha256": record["sha256"]})
+            require(sha256(encoded(original)) == expected["inventory_sha256"],
+                    "category inventory differs from source lock")
+            for notice in spec["lock"]["licenses"]:
+                require(notice in bundle["files"], "license differs from source")
+        else:
+            files = {item["path"]: item for item in bundle["files"]}
+            paths = {item["path"] for item in spec["rbac_lock"]["snapshot"]["resources"]}
+            locked = {item["path"]: item for item in spec["rbac_lock"]["snapshot"]["inventory"] if item["path"] in paths}
+            require(set(locked) == paths and all(files.get(path) == record for path, record in locked.items()),
+                    "RBAC bundle files differ from lock")
+        return bundle
     require(bundle["source"]["commit"] == spec["commit"] and bundle["source"]["taxonomy"] == spec["lock"]["source"],
             "bundle source differs from release tag")
     require(bundle["dataset"]["version"] == spec["version"] and bundle["dataset"]["selection"] == selection,
@@ -132,30 +215,34 @@ def verify_layout(layout, spec, selection):
 
 
 def inventory(spec, layouts, repository):
-    selections, assets = [], []
-    for selection in ("starter", "full"):
+    records, assets = [], []
+    for selection in selections(spec):
         layout = layouts[selection]
         bundle = verify_layout(layout, spec, selection)
         checksums = json.loads((layout / "checksums.json").read_bytes())
-        pair = names(spec["version"])[selection]
+        pair = names(spec["version"], release_format(spec))[selection]
         for kind, descriptor in [("archive", checksums["archive"]), ("manifest", checksums["oci_manifest"])]:
             assets.append({"name": pair[kind], "sha256": descriptor["digest"][7:], "bytes": descriptor["size"]})
         tag = spec["version"] + "-" + selection
-        selections.append({
-            "selection": selection, "tag": tag, "reference": repository + ":" + tag,
-            "digest_reference": repository + "@" + checksums["oci_manifest"]["digest"],
+        selection_repository = (RBAC_REGISTRY if selection == "demo" else CATEGORY_REGISTRY) if release_format(spec) == RELEASE_FORMAT_V2 else repository
+        record = {
+            "selection": selection, "tag": tag, "reference": selection_repository + ":" + tag,
+            "digest_reference": selection_repository + "@" + checksums["oci_manifest"]["digest"],
             "oci_manifest": checksums["oci_manifest"], "archive": checksums["archive"],
             "archive_asset": pair["archive"], "manifest_asset": pair["manifest"],
             "requirements": bundle["requirements"], "resources": bundle["resources"],
             "file_count": bundle["file_count"], "expanded_bytes": bundle["expanded_bytes"],
-        })
+        }
+        if release_format(spec) == RELEASE_FORMAT_V2:
+            record["dataset"] = bundle["dataset"]
+        records.append(record)
     source = spec["lock"]["source"]
-    return {"format": RELEASE_FORMAT, "package_format": bundles.FORMAT, "dataset_version": spec["version"],
+    return {"format": release_format(spec), "package_format": "gitstore.seed/v2" if release_format(spec) == RELEASE_FORMAT_V2 else bundles.FORMAT, "dataset_version": spec["version"],
             "tag": spec["tag"], "source_commit": spec["commit"],
             "taxonomy": {key: source[key] for key in ("version", "locale", "release_url", "asset_sha256", "normalized_sha256")},
             "producer": {"repository": REPO, "workflow": WORKFLOW, "ref": "refs/heads/main"},
             "builder": {"python": platform.python_version(), "zlib": zlib.ZLIB_RUNTIME_VERSION, "oras_go": "v3.0.0"},
-            "registry": repository, "selections": selections, "assets": sorted(assets, key=lambda item: item["name"])}
+            "registry": CATEGORY_REGISTRY if release_format(spec) == RELEASE_FORMAT_V2 else repository, "selections": records, "assets": sorted(assets, key=lambda item: item["name"])}
 
 
 def checksum_text(assets):
@@ -165,7 +252,7 @@ def checksum_text(assets):
 
 def stage_assets(spec, layouts, assets, repository):
     assets.mkdir(parents=True, exist_ok=False)
-    for selection, pair in names(spec["version"]).items():
+    for selection, pair in names(spec["version"], release_format(spec)).items():
         shutil.copyfile(layouts[selection] / "seed.tar.gz", assets / pair["archive"])
         shutil.copyfile(layouts[selection] / "manifest.json", assets / pair["manifest"])
     value = inventory(spec, layouts, repository)
@@ -174,14 +261,16 @@ def stage_assets(spec, layouts, assets, repository):
     return value
 
 
-def restore_layout(assets, record, target):
+def restore_layout(assets, record, target, package_format=bundles.FORMAT, index_tag=None):
     target.mkdir(parents=True, exist_ok=False)
     archive = assets / record["archive_asset"]
     manifest = (assets / record["manifest_asset"]).read_bytes()
     descriptor = bundles.descriptor(manifest, bundles.OCI_MANIFEST)
     require(descriptor == record["oci_manifest"], "release OCI digest/size mismatch")
     archive_info = bundles.file_hash(archive, bundles.MAX_ARCHIVE)
-    require({"mediaType": bundles.LAYER, **archive_info} == record["archive"], "release archive digest/size mismatch")
+    layer = "application/vnd.gitstore.seed.v2.tar+gzip" if package_format == "gitstore.seed/v2" else bundles.LAYER
+    artifact = "application/vnd.gitstore.seed.v2" if package_format == "gitstore.seed/v2" else bundles.ARTIFACT
+    require({"mediaType": layer, **archive_info} == record["archive"], "release archive digest/size mismatch")
     blobs = target / "blobs/sha256"
     blobs.mkdir(parents=True)
     (target / "manifest.json").write_bytes(manifest)
@@ -191,41 +280,46 @@ def restore_layout(assets, record, target):
     shutil.copyfile(archive, blobs / archive_info["digest"][7:])
     (target / "oci-layout").write_bytes(encoded({"imageLayoutVersion": "1.0.0"}))
     (target / "index.json").write_bytes(encoded({"schemaVersion": 2, "mediaType": bundles.OCI_INDEX,
-        "manifests": [{**descriptor, "artifactType": bundles.ARTIFACT,
-                       "annotations": {"org.opencontainers.image.ref.name": record["tag"]}}]}))
-    (target / "checksums.json").write_bytes(encoded({"package_format": bundles.FORMAT,
-        "archive": {"mediaType": bundles.LAYER, **archive_info}, "oci_manifest": descriptor}))
+        "manifests": [{**descriptor, "artifactType": artifact,
+                       "annotations": {"org.opencontainers.image.ref.name": index_tag or record["tag"]}}]}))
+    (target / "checksums.json").write_bytes(encoded({"package_format": package_format,
+        "archive": {"mediaType": layer, **archive_info}, "oci_manifest": descriptor}))
 
 
 def verify_assets(assets, spec, registry, attestations, layouts_root):
-    require({p.name for p in assets.iterdir()} == asset_names(spec["version"]), "release checksums, provenance or payloads missing/unexpected")
+    require({p.name for p in assets.iterdir()} == asset_names(spec["version"], release_format(spec)), "release checksums, provenance or payloads missing/unexpected")
     require((assets / "SHA256SUMS").read_bytes() == checksum_text(assets), "release checksums mismatch")
     attestations.verify(assets)  # Establish producer authority before trusting inventory.
     value = bundles.json_value((assets / "release.json").read_bytes())
     bundles.keys(value, "format package_format dataset_version tag source_commit taxonomy producer builder registry selections assets")
-    require(value["format"] == RELEASE_FORMAT and value["package_format"] == bundles.FORMAT, "unsupported release format")
+    package_format = "gitstore.seed/v2" if release_format(spec) == RELEASE_FORMAT_V2 else bundles.FORMAT
+    require(value["format"] == release_format(spec) and value["package_format"] == package_format, "unsupported release format")
     require(value["tag"] == spec["tag"] and value["dataset_version"] == spec["version"]
-            and value["source_commit"] == spec["commit"] and value["registry"] == registry.repository,
+            and value["source_commit"] == spec["commit"] and value["registry"] == (CATEGORY_REGISTRY if release_format(spec) == RELEASE_FORMAT_V2 else registry.repository),
             "release identity/registry differs from source")
     require(value["producer"] == {"repository": REPO, "workflow": WORKFLOW, "ref": "refs/heads/main"}, "untrusted producer")
-    require([r["selection"] for r in value["selections"]] == ["starter", "full"], "release selections missing")
+    require([r["selection"] for r in value["selections"]] == list(selections(spec)), "release selections missing")
     layouts = {}
     for record in value["selections"]:
         selection = record["selection"]
         expected_tag = spec["version"] + "-" + selection
-        require(record["tag"] == expected_tag and record["reference"] == registry.repository + ":" + expected_tag
-                and record["digest_reference"] == registry.repository + "@" + record["oci_manifest"]["digest"], "invalid OCI reference")
-        require(record["archive_asset"] == names(spec["version"])[selection]["archive"]
-                and record["manifest_asset"] == names(spec["version"])[selection]["manifest"], "invalid release asset names")
+        repository = (RBAC_REGISTRY if selection == "demo" else CATEGORY_REGISTRY) if release_format(spec) == RELEASE_FORMAT_V2 else registry.repository
+        require(record["tag"] == expected_tag and record["reference"] == repository + ":" + expected_tag
+                and record["digest_reference"] == repository + "@" + record["oci_manifest"]["digest"], "invalid OCI reference")
+        require(record["archive_asset"] == names(spec["version"], release_format(spec))[selection]["archive"]
+                and record["manifest_asset"] == names(spec["version"], release_format(spec))[selection]["manifest"], "invalid release asset names")
         target = layouts_root / selection
-        restore_layout(assets, record, target)
+        index_tag = spec["rbac_version"] + "-demo" if selection == "demo" else record["tag"]
+        restore_layout(assets, record, target, package_format, index_tag)
         bundle = verify_layout(target, spec, selection)
         require(all(record[key] == bundle[key] for key in ("requirements", "resources", "expanded_bytes", "file_count")), "inventory summary differs from bundle")
+        if release_format(spec) == RELEASE_FORMAT_V2:
+            require(record["dataset"] == bundle["dataset"], "inventory dataset differs from bundle")
         layouts[selection] = target
     bundles.keys(value["taxonomy"], "version locale release_url asset_sha256 normalized_sha256")
     require(value["taxonomy"] == {key: spec["lock"]["source"][key] for key in value["taxonomy"]}, "taxonomy differs from source")
     expected_assets = []
-    for selection, pair in names(spec["version"]).items():
+    for selection, pair in names(spec["version"], release_format(spec)).items():
         for name in pair.values():
             content = (assets / name).read_bytes()
             expected_assets.append({"name": name, "sha256": sha256(content), "bytes": len(content)})
@@ -233,16 +327,16 @@ def verify_assets(assets, spec, registry, attestations, layouts_root):
     return value, layouts
 
 
-def remote_assets(github, release, version):
+def remote_assets(github, release, version, format=RELEASE_FORMAT):
     require(release["tag_name"] == "v" + version, "GitHub release tag differs")
     found = github.assets(release)
-    require(found.keys() <= asset_names(version), "unexpected release assets; refusing to alter release")
+    require(found.keys() <= asset_names(version, format), "unexpected release assets; refusing to alter release")
     return found
 
 
 def download_complete(github, release, spec, destination):
-    found = remote_assets(github, release, spec["version"])
-    if found.keys() != asset_names(spec["version"]) or any(a["state"] != "uploaded" for a in found.values()):
+    found = remote_assets(github, release, spec["version"], release_format(spec))
+    if found.keys() != asset_names(spec["version"], release_format(spec)) or any(a["state"] != "uploaded" for a in found.values()):
         require(release["draft"], "published release missing checksums, provenance or payloads")
         return False
     destination.mkdir(parents=True, exist_ok=False)
@@ -253,12 +347,13 @@ def download_complete(github, release, spec, destination):
 
 def preflight_registry(value, registry):
     for record in value["selections"]:
-        actual = registry.probe(record["tag"])
+        target = registry.for_selection(record["selection"]) if value["format"] == RELEASE_FORMAT_V2 else registry
+        actual = target.probe(record["tag"])
         require(actual is None or actual == record["oci_manifest"]["digest"], "registry digest conflict; version must not be replaced")
 
 
-def upload_assets(github, release, assets, version):
-    found = remote_assets(github, release, version)
+def upload_assets(github, release, assets, version, format=RELEASE_FORMAT):
+    found = remote_assets(github, release, version, format)
     for name, existing in found.items():
         if existing["state"] == "starter" and existing["size"] == 0:
             require(release["draft"], "cannot repair a published release")
@@ -287,6 +382,35 @@ def upload_assets(github, release, assets, version):
                     "conflicting or failed asset upload: " + path.name)
 
 
+def stable_releases(github):
+    versions = []
+    for release in github.published_releases():
+        match = re.fullmatch(r"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)", release["tag_name"])
+        if match:
+            versions.append((tuple(map(int, match.groups())), release["tag_name"][1:]))
+    return sorted(versions)
+
+
+def promote_latest(github, registry, spec, value):
+    versions = stable_releases(github)
+    require(any(version == spec["version"] for _, version in versions), "release not publicly visible before alias promotion")
+    newest = versions[-1][1]
+    previous = registry.probe("latest")
+    target = value["selections"][0]["oci_manifest"]["digest"]
+    if newest != spec["version"]:
+        newest_digest = registry.probe(newest + "-starter")
+        require(newest_digest is not None and previous == newest_digest,
+                "newer release exists but latest is not its starter; retry the newest release")
+        require(registry.probe("latest") == newest_digest and stable_releases(github)[-1][1] == newest,
+                "latest or newest release changed during verification")
+        return
+    known = {registry.probe(version + "-starter") for _, version in versions}
+    require(previous is None or previous in known, "latest points to an unknown digest; refusing promotion")
+    registry.promote("latest", target, previous)
+    require(registry.probe("latest") == target, "latest readback mismatch")
+    require(stable_releases(github)[-1][1] == spec["version"], "newer release appeared during alias promotion")
+
+
 def publish(github, registry, attestations, spec, assets, layouts_root):
     require(github.source_revision(spec["tag"]) == spec["commit"], "remote release tag moved")
     value, layouts = verify_assets(assets, spec, registry, attestations, layouts_root)
@@ -294,19 +418,26 @@ def publish(github, registry, attestations, spec, assets, layouts_root):
     release = github.release(spec["tag"])
     if release is None:
         release = github.create(spec)
-    upload_assets(github, release, assets, spec["version"])
+    upload_assets(github, release, assets, spec["version"], release_format(spec))
     # Public version tags only ever point to verified, signed payloads.
     for record in value["selections"]:
-        registry.publish(layouts[record["selection"]], record["tag"], record["oci_manifest"]["digest"])
-        registry.verify(layouts[record["selection"]], record["tag"], record["oci_manifest"]["digest"])
+        target = registry.for_selection(record["selection"]) if release_format(spec) == RELEASE_FORMAT_V2 else registry
+        target.publish(layouts[record["selection"]], record["tag"], record["oci_manifest"]["digest"])
+        target.verify(layouts[record["selection"]], record["tag"], record["oci_manifest"]["digest"])
     current = github.release(spec["tag"])
-    found = remote_assets(github, current, spec["version"])
-    require(found.keys() == asset_names(spec["version"]), "incomplete release after upload")
+    found = remote_assets(github, current, spec["version"], release_format(spec))
+    require(found.keys() == asset_names(spec["version"], release_format(spec)), "incomplete release after upload")
     for name, asset in found.items():
         require(github.download(asset, asset_limit(name)) == (assets / name).read_bytes(), "release readback mismatch")
     require(github.source_revision(spec["tag"]) == spec["commit"], "remote tag moved during publication")
     if current["draft"]:
         github.publish(current)
+    require(not github.release(spec["tag"])["draft"], "release publication not visible")
+    if release_format(spec) == RELEASE_FORMAT_V2 and "-" not in spec["version"]:
+        for record in value["selections"]:
+            require(registry.for_selection(record["selection"]).probe(record["tag"]) == record["oci_manifest"]["digest"],
+                    "version tag changed before alias promotion")
+        promote_latest(github, registry.for_selection("starter"), spec, value)
     print("Published/verified " + spec["tag"])
 
 
@@ -319,9 +450,15 @@ def build_release(spec, work, repository):
     try:
         subprocess.run([sys.executable, "-m", "unittest", "discover", "-s", "tests"], cwd=source, env=build_env, check=True)
         layouts = {}
-        for selection in ("starter", "full"):
+        for selection in selections(spec):
             output = work / "built" / selection
-            subprocess.run([sys.executable, "tools/bundles.py", "build", "--selection", selection, "--output", str(output)], cwd=source, env=build_env, check=True)
+            command = [sys.executable, "tools/bundles.py", "build"]
+            if release_format(spec) == RELEASE_FORMAT_V2:
+                command += ["--format", "v2", "--dataset", "demo-rbac" if selection == "demo" else "shopify-categories"]
+            if selection != "demo":
+                command += ["--selection", selection]
+            command += ["--output", str(output)]
+            subprocess.run(command, cwd=source, env=build_env, check=True)
             layouts[selection] = output
         return stage_assets(spec, layouts, work / "assets", repository)
     finally:
@@ -339,7 +476,7 @@ def prepare(github, registry, attestations, spec, work):
     value = build_release(spec, work, registry.repository)
     preflight_registry(value, registry)
     if release is not None:
-        found = remote_assets(github, release, spec["version"])
+        found = remote_assets(github, release, spec["version"], release_format(spec))
         for name, asset in found.items():
             if name == PROVENANCE or (asset["state"] == "starter" and asset["size"] == 0):
                 continue

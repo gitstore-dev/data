@@ -24,7 +24,7 @@ import (
 
 func run() error {
 	if len(os.Args) < 2 {
-		return errors.New("expected probe, publish or pull")
+		return errors.New("expected probe, publish, promote or pull")
 	}
 	command := os.Args[1]
 	flags := flag.NewFlagSet(command, flag.ContinueOnError)
@@ -32,10 +32,11 @@ func run() error {
 	tag := flags.String("tag", "", "version tag")
 	expected := flags.String("digest", "", "expected SHA-256 manifest digest")
 	layout := flags.String("layout", "", "OCI layout directory")
+	previous := flags.String("previous", "", "expected previous alias digest, empty if absent")
 	if err := flags.Parse(os.Args[2:]); err != nil {
 		return err
 	}
-	if command != "probe" && command != "publish" && command != "pull" {
+	if command != "probe" && command != "publish" && command != "promote" && command != "pull" {
 		return errors.New("unsupported command")
 	}
 	repo, err := remote.NewRepository(*repository)
@@ -70,6 +71,29 @@ func run() error {
 	}
 	if err := digest.Digest(*expected).Validate(); err != nil || !strings.HasPrefix(*expected, "sha256:") {
 		return errors.New("expected a valid SHA-256 digest")
+	}
+	if command == "promote" {
+		desc, err := repo.Resolve(ctx, *expected)
+		if err != nil || desc.Digest.String() != *expected {
+			return errors.New("promotion target digest unavailable")
+		}
+		existing, err := repo.Resolve(ctx, *tag)
+		if err != nil && !errors.Is(err, errdef.ErrNotFound) {
+			return err
+		}
+		if (err == nil && existing.Digest.String() != *previous) || (errors.Is(err, errdef.ErrNotFound) && *previous != "") {
+			return errors.New("alias changed before promotion")
+		}
+		if err != nil || existing.Digest != desc.Digest {
+			if err := repo.Tag(ctx, desc, *tag); err != nil {
+				return err
+			}
+		}
+		actual, err := repo.Resolve(ctx, *tag)
+		if err != nil || actual.Digest != desc.Digest {
+			return errors.New("alias verification failed")
+		}
+		return json.NewEncoder(os.Stdout).Encode(actual)
 	}
 	store, err := oci.New(*layout)
 	if err != nil {

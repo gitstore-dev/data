@@ -1,0 +1,11 @@
+{
+  "archive": {
+    "digest": "sha256:b95d6f4733590e3aabbb7c21fb6e295cf00083d2a2c9ed8a2c2798575733e3a6",
+    "size": 2079
+  },
+  "oci_manifest": {
+    "digest": "sha256:430f017b997bdbdf038750a9ce547f5536e20d9d2a426f00eaf57dce91a5887b",
+    "mediaType": "application/vnd.oci.image.manifest.v1+json",
+    "size": 939
+  }
+}

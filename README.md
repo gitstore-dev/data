@@ -67,10 +67,11 @@ only selected `categories/` Markdown, `LICENSE`, `LICENSE-SHOPIFY`, and
 media slots, File resources and binaries are absent. Source/editorial JSONL,
 schemas, authoring tools, Git history and LFS configuration are not copied.
 
-`dataset.json` is the deterministic handoff to the future OCI bundle builder,
-not an OCI format contract. Its ordered `inventory` records each Shopify ID,
-stable name, exact title, parent name, path, byte length and SHA-256. Order is
-ancestor depth first, then ASCII category ID, so parents precede children.
+`dataset.json` is deterministic selection metadata consumed by the OCI bundle
+builder, not by itself an OCI format contract. Its ordered `inventory` records
+each Shopify ID, stable name, exact title, parent name, path, byte length and
+SHA-256. Order is ancestor depth first, then ASCII category ID, so parents
+precede children.
 Metadata includes counts per vertical, root count, total manifest bytes,
 membership/inventory checksums, pinned upstream asset and source checksums,
 license checksums, required namespace-inference support and schema/parser
@@ -83,8 +84,9 @@ The schema and parser pin are compatibility evidence, not proof that a running
 server supports this data. Check the target deployment before importing. A
 functional import does not qualify production capacity. In particular, the full
 selection is about 169 MiB of Markdown; do not assume one initial push fits
-server admission limits. Export ordering supports a future importer making
-separate, bounded pushes; export itself does not perform ingestion.
+server admission limits. The category `gs seed` importer consumes the
+parent-first inventory for separate, bounded pushes; export itself does not
+perform ingestion.
 
 Datasets and any packaging tools remain separate from GitStore API,
 controller-manager and Git-service binaries/images. Packaging/publication belong
@@ -92,8 +94,10 @@ to this data repository; `gs seed` execution belongs to the CLI.
 
 ## Data-only OCI bundles
 
-The [seed/v1 contract](docs/seed-bundle-v1.md) packages either selection as an
-OCI image layout plus a standalone offline archive. It is architecture-independent
+The [seed/v1 contract](docs/seed-bundle-v1.md) documents the original category
+package format. The [shared seed/v2 contract](docs/seed-bundle-v2.md) supports
+both category selections and the RBAC demo dataset through a common OCI image
+layout plus standalone offline archive. Packages are architecture-independent
 data. The same `seed.tar.gz` bytes are the OCI layer and offline download; the
 archive checksum and OCI manifest digest identify different objects.
 
@@ -102,8 +106,12 @@ Build from committed canonical, selection and builder inputs:
 ```sh
 .venv/bin/python tools/bundles.py build --output dist/bundle-starter
 .venv/bin/python tools/bundles.py build --selection full --output dist/bundle-full
-# Verify all OCI descriptors, payload inventory and category semantics offline.
+# Build the shared v2 envelope for categories or demo RBAC.
+.venv/bin/python tools/bundles.py build --format v2 --dataset shopify-categories --selection starter --output dist/starter-v2
+.venv/bin/python tools/bundles.py build --format v2 --dataset demo-rbac --output dist/demo-rbac-v2
+# Verify all supported formats, OCI descriptors and payload semantics offline.
 .venv/bin/python tools/bundles.py verify --package dist/bundle-starter
+.venv/bin/python tools/bundles.py verify --package dist/demo-rbac-v2 --oci-digest sha256:<approved-manifest-digest>
 ```
 
 Each output includes `oci-layout`, `index.json`, content-addressed blobs,
@@ -111,7 +119,10 @@ Each output includes `oci-layout`, `index.json`, content-addressed blobs,
 archive/OCI descriptors. The payload adds `bundle.json` to the exact selection
 export, recording the source commit, dataset/selection identity, Shopify source,
 compatibility requirements, provenance, ordered inventories and exact expanded
-size/file counts. Outputs must be fresh; repository outputs go under `dist/`.
+size/file counts. `build` defaults to the legacy v1 category format; specifying
+`--format v2` builds the shared envelope. V2 verification auto-detects v1
+category, v1 RBAC and shared v2 packages. Outputs must be fresh; repository
+outputs go under `dist/`.
 
 For offline verification, supply an independently approved **archive** digest
 from the release channel. To inspect verified files, optionally extract to a
@@ -144,23 +155,25 @@ versioned GHCR artifacts plus matching GitHub Release archives/checksums and
 producer provenance. Release Please maintains version PRs and automatically
 starts publication from `main` after creating a release tag and draft. Manual
 dispatch supports recovery; tests/builds do not publish. The CLI implements
-resumable `gs seed` for the category bundle
-([CLI PR #87](https://github.com/gitstore-dev/cli/pull/87)); RBAC bundle support
-is a separate compatibility handoff. Check CLI release availability before use.
-Core GitStore binaries/images receive no data, third-party binaries or dependencies.
+resumable `gs seed` for the original category v1 bundle
+([CLI PR #87](https://github.com/gitstore-dev/cli/pull/87)); that v1-only reader
+does not support RBAC formats or shared seed v2. Check CLI release availability
+before use. Core GitStore binaries/images receive no data, third-party binaries
+or dependencies.
 
 ## RBAC demo seed
 
-The separate `gitstore.rbac-seed/v1` bundle provides a reusable role and a
-generic group binding without adding authorization resources to the Shopify
-category selections. The current CLI category reader rejects this RBAC format;
-see the [RBAC seed guide](docs/rbac-seed.md) for its contract, identity
-prerequisites, preflight and CLI handoff.
+The RBAC demo is available through the shared `gitstore.seed/v2` envelope;
+the separate `gitstore.rbac-seed/v1` format remains a legacy contract.
+See the [RBAC seed guide](docs/rbac-seed.md) for both formats, identity
+prerequisites, preflight and CLI compatibility.
 
 Bindings do not create users or groups. Their group subjects must correspond to
 groups supplied by the deployment's trusted identity provider; review and adapt
-them for the target before granting access. The category bundle commands above
-operate on category selections, not RBAC.
+them for the target before granting access. The data repository can build and
+verify RBAC packages but does not apply them to a target. The current CLI
+`gs seed` reader is category-only and does not support either RBAC package
+format or the shared v2 envelope.
 
 ## Content and provenance
 

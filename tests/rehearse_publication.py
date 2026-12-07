@@ -142,6 +142,18 @@ def main():
             require(not releases.prepare(github, registry, proof, spec, root / "resume"), "signed retry requested a rebuild")
             releases.publish(github, registry, proof, spec, root / "resume/assets", root / "attempt-3")
             require(len(backend.uploads) == 7 and backend.publishes == 1, "completed retry mutated release")
+            inventory = json.loads((assets / "release.json").read_bytes())
+            starter, full = (record["oci_manifest"]["digest"] for record in inventory["selections"])
+            registry.promote("latest", starter, None)
+            require(registry.probe("latest") == starter, "initial alias promotion failed")
+            try:
+                registry.promote("latest", full, None)
+            except subprocess.CalledProcessError:
+                pass
+            else:
+                raise AssertionError("alias promotion accepted stale previous digest")
+            registry.promote("latest", full, starter)
+            require(registry.probe("latest") == full, "alias promotion readback failed")
             # Probe the same loopback server's explicit 401 registry endpoint.
             denial = subprocess.run([str(helper), "probe", "--repository", api.removeprefix("http://") + "/denied",
                                      "--tag", spec["version"] + "-starter"], capture_output=True)
@@ -172,7 +184,7 @@ def main():
             else:
                 raise AssertionError("registry conflict accepted")
             require(rejected.value is None, "registry conflict mutated GitHub release")
-        print("PASS: native OCI upload/readback, offline equivalence, lost-response recovery, signed-byte reuse, HTTP API draft/finalize, conflicts, auth denial and tampered checksums")
+        print("PASS: native OCI upload/readback and alias promotion, offline equivalence, lost-response recovery, signed-byte reuse, HTTP API draft/finalize, conflicts, auth denial and tampered checksums")
         print("Rehearsal only: GitHub Releases was a loopback protocol stub; provenance was synthetic, not a live OIDC signature.")
 
 

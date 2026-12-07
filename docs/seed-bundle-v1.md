@@ -10,7 +10,8 @@ here; no IANA registration is claimed.
 
 This contract is category-specific. The separate RBAC demo bundle is not an
 additional allowed payload under this contract; see
-[RBAC demo seed](rbac-seed.md).
+[RBAC demo seed](rbac-seed.md). The independently versioned shared envelope
+is documented in [seed bundle v2](seed-bundle-v2.md).
 
 ## OCI representation
 

@@ -1,8 +1,9 @@
 # Publishing and consuming data releases
 
 The producer is [`release.yml`](../.github/workflows/release.yml) in
-`gitstore-dev/data`. It builds starter/full bundles **at release time** and
-publishes to **`ghcr.io/gitstore-dev/data`** and this repository's GitHub Releases.
+`gitstore-dev/data`. It builds category starter/full and RBAC demo bundles
+**at release time**, publishing to **`ghcr.io/gitstore-dev/category`**,
+**`ghcr.io/gitstore-dev/rbac`**, and this repository's GitHub Releases.
 Generated archives, OCI blobs and signatures remain outside Git and Git LFS.
 Core API, controller-manager and Git-service builds/startup have no dependency
 on this workflow, registry or data release. This does not seed a running store.
@@ -45,7 +46,7 @@ on this workflow, registry or data release. This does not seed a running store.
   SLSA provenance predicate, and hosted-runner requirement. Forks, PR events,
   other refs and other signer workflows are rejected.
 - The package source annotation associates the OCI artifacts with this repository.
-  Grant this repository Actions access to an existing GHCR `data` package if
+  Grant this repository Actions access to existing GHCR `category` and `rbac` packages if
   needed. Newly created GHCR packages may be private even for public source:
   an organization maintainer must explicitly choose public visibility in the
   package settings for anonymous demo-data pulls. Keeping it private is supported.
@@ -65,8 +66,13 @@ signed release is reused verbatim and does not depend on a later builder profile
 
 1. Merge reviewed changes using Conventional Commits. Release Please maintains
    the version PR, changelog, `version.txt`, `.release-please-manifest.json`, and
-   the dataset version in both definitions and selection lock. Do not manually
-   bump these fields or change the separate Shopify taxonomy version.
+   the category dataset version in both definitions and selection lock. The
+   RBAC dataset version is independent of the release version: when RBAC data
+   changes, bump `datasets/rbac-demo.json` as appropriate and regenerate its
+   hash-bound lock with `python tools/rbac_demo.py lock` in the same reviewed
+   change. Release Please must not rewrite this hashed file without regenerating
+   the lock. The publisher checks the tagged metadata and lock, and builds only
+   after validating that lock. Do not change the separate Shopify taxonomy version.
 2. Review and merge the Release Please PR. It creates the matching tag and draft
    release, then automatically dispatches publication from `main`. Any configured
    `data-release` environment approval still applies.
@@ -95,44 +101,50 @@ GITSTORE_RELEASE_PLEASE_MODULE=/tmp/data-release-please/node_modules/release-ple
 ```
 
 The preview checks the initial `0.1.0` and subsequent `0.2.0` feature proposals,
-both JSON version updates, unchanged selection content, and draft/tag settings.
+both category JSON version updates, unchanged selection content, and draft/tag settings.
 
 The controller stays at the dispatch's main revision. It checks out a clean
 temporary worktree at the tagged data revision, runs its unit tests, validates
-the canonical catalogue/locks and builds both bundles there. Release metadata
+the canonical catalogue/locks and builds all three bundles there. Release metadata
 identifies the tagged **data source** commit; the signed attestation certificate
 and statement identify the **producer workflow** execution/revision on `main`.
 These revisions may differ when releasing a reviewed older tag.
 
-Each selection gets a version tag, for example `0.1.0-starter` and `0.1.0-full`.
-`release.json` lists their exact `ghcr.io/...@sha256:...` references, OCI/archive
+Each selection gets a release-version tag: `category:0.1.0-starter`,
+`category:0.1.0-full`, and `rbac:0.1.0-demo`. The RBAC dataset version inside
+its bundle may differ from the release/tag version. `release.json` lists each
+dataset identity and exact `ghcr.io/...@sha256:...` reference, OCI/archive
 descriptors, source revision, Shopify release, dataset/package versions,
-requirements, counts and expanded sizes. No floating `latest` tag is created.
-Prerelease dataset versions produce prerelease GitHub Releases.
+requirements, counts and expanded sizes. `category:latest` points to the
+newest successfully promoted stable release's starter; prereleases never move it.
 
-For version `0.1.0`, the seven GitHub Release assets are:
+For version `0.1.0`, the nine GitHub Release assets are:
 
 ```text
 gitstore-categories-0.1.0-starter.tar.gz
 gitstore-categories-0.1.0-starter.oci.json
 gitstore-categories-0.1.0-full.tar.gz
 gitstore-categories-0.1.0-full.oci.json
+gitstore-rbac-0.1.0-demo.tar.gz
+gitstore-rbac-0.1.0-demo.oci.json
 release.json
 SHA256SUMS
 provenance.jsonl
 ```
 
 The archives are exactly the OCI layer bytes, not a repackaging. The `.oci.json`
-files are exactly the final OCI manifests. `SHA256SUMS` covers both archives,
-both OCI manifests and `release.json`. GitHub's attestation action signs all six
-base assets, **including `SHA256SUMS`**, and the producer verifies all six against
+files are exactly the final OCI manifests. `SHA256SUMS` covers all three archives,
+all three OCI manifests and `release.json`. GitHub's attestation action signs all eight
+base assets, **including `SHA256SUMS`**, and the producer verifies all eight against
 the proof before uploading. The proof is not included in its own checksums or
 subjects. OCI manifest digests are therefore bound directly by their signed
 manifest-file subjects, as well as by the signed release inventory.
 
 ## Retry, conflicts and retention
 
-There is one non-cancelling concurrency group per version. Re-dispatch the same
+There is one non-cancelling concurrency group for **all** publication versions.
+GitHub Actions may replace an older pending run when another is queued; inspect
+the queue and re-dispatch displaced releases. Re-dispatch the same
 tag to recover an interrupted attempt; each attempt uses a fresh local workdir.
 
 - New/unsigned partial versions are built at release time. Existing draft assets
@@ -152,19 +164,37 @@ tag to recover an interrupted attempt; each attempt uses a fresh local workdir.
   aborts. Authentication/transport/server errors are not treated as absence.
   Graph upload retries reuse existing content-addressed blobs. Final remote
   manifests and blobs are pulled back and compared with the source layout.
-- The release remains a draft until all seven assets, their readback, the proof,
-  both registry references and the source Git tag pass verification. Failure can
+- The release remains a draft until all nine assets, their readback, the proof,
+  all three registry references and the source Git tag pass verification. Failure can
   leave signed OCI version tags or an incomplete draft; the same-version retry
   finishes the transaction. There is no cross-service atomic transaction.
+- After publication the producer checks all version tags again, enumerates
+  public stable releases, and moves `category:latest` only for the newest.
+  An older retry checks that `latest` already equals the newest starter instead
+  of moving it. An unknown existing alias digest stops publication; investigate
+  out-of-band writes rather than overwriting them. Prereleases never promote.
+  Promotion checks the previous digest, writes the alias, reads it back and
+  checks the release ordering again. An alias failure fails the workflow even
+  though the immutable release may already be public: retry the newest release
+  to finish promotion. `latest` can temporarily lag during such a failure.
+- `release-format.json` selects v2 at the tagged source revision. Tags predating
+  that file retain the original v1 asset set and `ghcr.io/gitstore-dev/data`
+  references, including partial draft preparation and publication retries; they
+  are never rebuilt as v2 or rewritten merely to move `latest`.
 
 **GHCR version tags are mutable at the service level.** OCI has no portable
 create-only tag CAS. The producer serializes/rechecks its own writes, but cannot
 exclude another credential writing between a probe and tag creation. Restrict
-the package namespace to this exclusive producer, audit repository/package write
+both package namespaces to this exclusive producer, audit repository/package write
 access, and prohibit out-of-band tag changes. Consumers pin immutable digests;
 do not treat a mutable tag as an authenticity boundary. Published releases/assets
 and version tags are retained without automated deletion/replacement. Enable
 GitHub immutable releases where available as an additional repository control.
+The same limitation applies to `latest`: prechecks and postchecks are not an
+atomic compare-and-swap. Another writer can race them or modify a tag after the
+run; GitHub release edits can also race the ordering check. Exclusive writer and
+release permissions are required, and no algorithm here can guarantee ordering
+against such external changes. Verify signed inventory and pin the digest.
 
 ## Pull, verify, mirror and disconnect
 
@@ -186,7 +216,7 @@ set -e
 gh release download v0.1.0 --repo gitstore-dev/data --dir ./data-v0.1.0
 cd data-v0.1.0
 shasum -a 256 -c SHA256SUMS
-for artifact in release.json SHA256SUMS gitstore-categories-*.tar.gz gitstore-categories-*.oci.json; do
+for artifact in release.json SHA256SUMS gitstore-categories-*.tar.gz gitstore-categories-*.oci.json gitstore-rbac-*.tar.gz gitstore-rbac-*.oci.json; do
   gh attestation verify "$artifact" --bundle provenance.jsonl --repo gitstore-dev/data \
     --signer-workflow gitstore-dev/data/.github/workflows/release.yml \
     --source-ref refs/heads/main --predicate-type https://slsa.dev/provenance/v1 \
@@ -205,24 +235,24 @@ After verifying the release inventory, select starter by default and use its
 
 ```sh
 manifest_digest="$(jq -r '.selections[] | select(.selection == "starter") | .oci_manifest.digest' release.json)"
-oras pull "ghcr.io/gitstore-dev/data@$manifest_digest" --output ./pulled
+oras pull "ghcr.io/gitstore-dev/category@$manifest_digest" --output ./pulled
 ```
 
 Use the separate `archive.digest` from that same selection when verifying
 `pulled/seed.tar.gz` or the downloaded release `.tar.gz` with the
-[offline bundle verifier](seed-bundle-v1.md). A manifest digest is not an archive
+[offline bundle verifier](seed-bundle-v2.md). A manifest digest is not an archive
 checksum. Target namespace-inference/API capability checks remain prerequisites
 before seeding; this workflow does not establish target readiness or capacity.
 
 ORAS can copy the artifact to an operator-owned mirror or offline OCI layout:
 
 ```sh
-oras cp "ghcr.io/gitstore-dev/data@$manifest_digest" "$MIRROR/data:0.1.0-starter"
-oras resolve "$MIRROR/data:0.1.0-starter"  # must equal manifest_digest
-oras cp --to-oci-layout "ghcr.io/gitstore-dev/data@$manifest_digest" ./offline-layout:0.1.0-starter
+oras cp "ghcr.io/gitstore-dev/category@$manifest_digest" "$MIRROR/category:0.1.0-starter"
+oras resolve "$MIRROR/category:0.1.0-starter"  # must equal manifest_digest
+oras cp --to-oci-layout "ghcr.io/gitstore-dev/category@$manifest_digest" ./offline-layout:0.1.0-starter
 ```
 
-Transport that layout directory and the seven release assets/proof via the
+Transport that layout directory and the nine release assets/proof via the
 operator's offline channel. Copying manifests without mutation preserves their
 digests. Provenance is distributed as a release sidecar, **not** an OCI referrer;
 copy it separately. Offline users may consume the archive directly or mirror

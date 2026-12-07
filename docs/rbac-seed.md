@@ -1,9 +1,12 @@
 # RBAC demo seed
 
-This guide specifies the **separate** `gitstore.rbac-seed/v1` bundle and its
-consumer handoff. Its dataset and selection are `demo-rbac`, and its resource
-API is `rbac.authorization.gitstore.dev/v1beta1`. A published package and a
-supported RBAC CLI interface are not established here.
+This guide covers the RBAC demo payload and consumer handoff. The current
+shared package format is `gitstore.seed/v2`, with dataset name `demo-rbac` and
+selection `demo`. The older, separate `gitstore.rbac-seed/v1` format remains
+documented below for compatibility; its selection is `demo-rbac`. Both use
+resource API `rbac.authorization.gitstore.dev/v1beta1`. The data repository
+can build and verify these packages; the current CLI seed reader does not
+support RBAC or shared v2.
 
 ## Purpose and scope
 
@@ -42,7 +45,28 @@ If the target cannot establish trusted membership, do not apply the bindings
 as an access grant. Keep cluster-wide and namespace-scoped grants distinct and
 review the scope of each binding.
 
-## Bundle contract
+## Shared v2 package
+
+Use the common v2 envelope for new RBAC bundles. Its complete normative
+contract, including all `bundle.json` and `dataset.json` fields, resource
+inventory, ordering, allowlisted resource profiles, requirements, package
+bounds and preflight, is in [Shared seed bundle v2](seed-bundle-v2.md).
+The v2 dataset name is `demo-rbac`, while the v2 selection is `demo`; do not
+confuse these with the legacy v1 RBAC selection described below.
+
+Build and verify locally from committed inputs:
+
+```sh
+.venv/bin/python tools/bundles.py build --format v2 --dataset demo-rbac --output dist/demo-rbac-v2
+.venv/bin/python tools/bundles.py verify --package dist/demo-rbac-v2 --oci-digest sha256:<approved-manifest-digest>
+```
+
+Verification is offline content/integrity validation, not a connection to a
+target and not an import. Require an independently approved archive or OCI
+manifest digest; the lock hash embedded in the bundle is provenance, not a
+trust anchor.
+
+## Legacy `gitstore.rbac-seed/v1` bundle contract
 
 The package is data-only: no scripts, executables, credentials, user or group
 records are included. Its OCI image manifest uses schema version 2, media type
@@ -151,10 +175,9 @@ only the specified Shopify category payload and is not an RBAC package
 specification. Do not infer its compatibility from the category package or
 place RBAC files into a category archive under the existing contract.
 
-The CLI implements `gs seed` for category bundles
-([CLI PR #87](https://github.com/gitstore-dev/cli/pull/87)). Its category
-reader rejects the RBAC format and OCI artifact type; it does not support
-`demo-rbac`. The CLI and data maintainers must agree on RBAC handling,
-including group mapping, conflicts, verification, ordering and results,
-before documenting an executable RBAC import command. No RBAC command syntax,
+The CLI implements `gs seed` for category v1 bundles
+([CLI PR #87](https://github.com/gitstore-dev/cli/pull/87)). Its current v1
+category reader rejects the separate RBAC v1 package format and OCI artifact
+type; it also does not understand the shared `gitstore.seed/v2` envelope.
+Therefore `gs seed` cannot import either RBAC format. No RBAC import command,
 flags, defaults or release availability are specified by this guide.
