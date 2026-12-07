@@ -63,19 +63,26 @@ def source_spec(tag):
     if git("ls-tree", "--name-only", commit, "--", "release-format.json").strip():
         marker = json.loads(git("show", commit + ":release-format.json"))
         require(marker == {"format": RELEASE_FORMAT_V2}, "unsupported tagged release format")
-        rbac_lock_bytes = git("show", commit + ":datasets/rbac-demo.lock.json")
+        versioned_rbac = bool(git(
+            "ls-tree", "--name-only", commit, "--", "datasets/rbac-demo-v2.lock.json"
+        ).strip())
+        rbac_lock_path = "datasets/rbac-demo-v2.lock.json" if versioned_rbac else "datasets/rbac-demo.lock.json"
+        rbac_metadata_path = "datasets/rbac-demo-v2.json" if versioned_rbac else "datasets/rbac-demo.json"
+        rbac_lock_bytes = git("show", commit + ":" + rbac_lock_path)
         rbac_lock = json.loads(rbac_lock_bytes)
-        rbac_metadata_bytes = git("show", commit + ":datasets/rbac-demo.json")
+        rbac_metadata_bytes = git("show", commit + ":" + rbac_metadata_path)
         rbac_metadata = json.loads(rbac_metadata_bytes)
-        require(rbac_lock["snapshot"]["dataset_version"] == rbac_metadata["version"],
+        metadata_version = rbac_metadata["dataset_version"] if versioned_rbac else rbac_metadata["version"]
+        require(rbac_lock["snapshot"]["dataset_version"] == metadata_version,
                 "RBAC lock and dataset version differ")
-        entries = [item for item in rbac_lock["snapshot"]["inventory"] if item["path"] == "datasets/rbac-demo.json"]
+        entries = [item for item in rbac_lock["snapshot"]["inventory"] if item["path"] == rbac_metadata_path]
         require(len(entries) == 1, "RBAC lock metadata entry missing or duplicated")
         metadata_entry = entries[0]
         require(metadata_entry["sha256"] == sha256(rbac_metadata_bytes)
                 and metadata_entry["bytes"] == len(rbac_metadata_bytes), "RBAC metadata differs from lock")
-        spec.update(format=RELEASE_FORMAT_V2, rbac_lock=rbac_lock,
-                    rbac_version=rbac_metadata["version"], rbac_lock_sha256=sha256(rbac_lock_bytes))
+        spec.update(format=RELEASE_FORMAT_V2, rbac_lock=rbac_lock, rbac_lock_path=rbac_lock_path,
+                    rbac_metadata_path=rbac_metadata_path, rbac_version=metadata_version,
+                    rbac_lock_sha256=sha256(rbac_lock_bytes))
     return spec
 
 

@@ -1,6 +1,7 @@
 import copy
 import io
 import json
+import os
 import shutil
 import sys
 import tempfile
@@ -17,8 +18,77 @@ import datasets
 import release_api
 import releases
 import rbac_demo
+import rbac_demo_v2
 import seed_v2
 from release_fakes import FakeGitHub, FakeRegistry, TestProvenance, fixture_release
+
+
+class PinnedPublishedAssetVerifier:
+    def __init__(self, expected):
+        self.expected = expected
+
+    def verify(self, assets):
+        actual = {
+            path.name: {"sha256": datasets.sha256(path.read_bytes()), "bytes": path.stat().st_size}
+            for path in assets.iterdir()
+        }
+        datasets.require(actual == self.expected, "published v0.2.0 asset digest mismatch")
+
+
+class PublishedV020OfflineResumeTests(unittest.TestCase):
+    """Opt-in replay using a local historical Git object set and release cache."""
+
+    def setUp(self):
+        source_repo = os.environ.get("GITSTORE_DATA_V020_SOURCE_REPO")
+        asset_dir = os.environ.get("GITSTORE_DATA_V020_ASSETS")
+        if not source_repo or not asset_dir:
+            self.skipTest("set GITSTORE_DATA_V020_SOURCE_REPO and GITSTORE_DATA_V020_ASSETS for offline release replay")
+        self.source_repo = Path(source_repo).resolve()
+        self.asset_dir = Path(asset_dir).resolve()
+        self.pinned = json.loads(
+            (Path(__file__).parent / "fixtures/published-v0.2.0.json").read_bytes()
+        )
+        if not self.source_repo.is_dir() or not self.asset_dir.is_dir():
+            self.fail("offline release replay source/assets path does not exist")
+        with patch.object(releases, "ROOT", self.source_repo):
+            self.spec = releases.source_spec(self.pinned["tag"])
+        self.assertEqual(self.pinned["source_commit"], self.spec["commit"])
+        self.assertEqual("0.1.0", self.spec["rbac_version"])
+        self.assertEqual("datasets/rbac-demo.lock.json", self.spec["rbac_lock_path"])
+        actual = {
+            path.name: {"sha256": datasets.sha256(path.read_bytes()), "bytes": path.stat().st_size}
+            for path in self.asset_dir.iterdir()
+        }
+        self.assertEqual(self.pinned["assets"], actual)
+
+    def test_published_v020_legacy_assets_resume_without_rebuild(self):
+        github = FakeGitHub(self.spec)
+        github.value = {"id": 20, "tag_name": self.spec["tag"], "draft": False}
+        for index, (name, _identity) in enumerate(self.pinned["assets"].items(), start=1):
+            content = (self.asset_dir / name).read_bytes()
+            github.records[name] = {
+                "id": index, "name": name, "size": len(content), "state": "uploaded", "content": content,
+            }
+        registry = FakeRegistry()
+        registry.for_selection = lambda _selection: registry
+        work_root = Path(__file__).resolve().parents[1] / "dist"
+        work_root.mkdir(exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=work_root) as temporary:
+            work = Path(temporary) / "resume"
+            with patch.object(releases, "build_release", side_effect=AssertionError("published assets must not rebuild")):
+                needed = releases.prepare(
+                    github, registry, PinnedPublishedAssetVerifier(self.pinned["assets"]), self.spec, work
+                )
+            self.assertFalse(needed)
+            self.assertEqual(0, github.publishes)
+            self.assertEqual([], github.uploads)
+            self.assertEqual(
+                self.pinned["assets"],
+                {
+                    path.name: {"sha256": datasets.sha256(path.read_bytes()), "bytes": path.stat().st_size}
+                    for path in (work / "assets").iterdir()
+                },
+            )
 
 
 class PublicationTests(unittest.TestCase):
@@ -221,8 +291,8 @@ class V2PublicationTests(unittest.TestCase):
         spec["version"], spec["tag"], spec["format"] = "1.2.0", "v1.2.0", releases.RELEASE_FORMAT_V2
         spec["lock"]["dataset_version"] = metadata["dataset_version"] = spec["version"]
         spec["lock_sha256"] = datasets.sha256(datasets.encoded(spec["lock"]))
-        snapshot = rbac_demo.snapshot()
-        lock_bytes = (datasets.ROOT / "datasets/rbac-demo.lock.json").read_bytes()
+        snapshot = rbac_demo_v2.snapshot()
+        lock_bytes = (datasets.ROOT / rbac_demo_v2.LOCK_PATH).read_bytes()
         spec.update(rbac_version=snapshot["dataset_version"], rbac_lock_sha256=datasets.sha256(lock_bytes),
                     rbac_lock=json.loads(lock_bytes))
         layouts = {}
@@ -233,7 +303,7 @@ class V2PublicationTests(unittest.TestCase):
             seed_v2.build(layouts[selection], metadata, inputs, spec["commit"], spec["lock_sha256"], False)
         rbac_inputs = {item["path"]: datasets.ROOT / item["path"] for item in snapshot["resources"]}
         rbac_inputs["LICENSE"] = datasets.ROOT / "LICENSE"
-        rbac_metadata = bundles.rbac_metadata(snapshot["dataset_version"], rbac_inputs)
+        rbac_metadata = rbac_demo_v2.metadata()
         layouts["demo"] = root / "built/demo"
         seed_v2.build(layouts["demo"], rbac_metadata, rbac_inputs, spec["commit"], spec["rbac_lock_sha256"], True)
         cls.spec = spec
@@ -274,6 +344,23 @@ class V2PublicationTests(unittest.TestCase):
         retained = copy.deepcopy(self.github.records)
         self.publish()
         self.assertEqual(retained, self.github.records)
+        self.assertEqual(1, self.github.publishes)
+
+    def test_complete_published_tag_rejects_changed_rbac_bytes_without_rebuild(self):
+        self.publish()
+        retained = copy.deepcopy(self.github.records)
+        for field, value, message in (
+            ("rbac_version", "0.3.0", "OCI index mismatch"),
+            ("rbac_lock_sha256", "0" * 64, "bundle lock differs"),
+        ):
+            changed_spec = dict(self.spec, **{field: value})
+            work = self.root / f"changed-{field}"
+            with patch.object(releases, "build_release", side_effect=AssertionError("must not rebuild")):
+                with self.subTest(field=field), self.assertRaisesRegex(ValueError, message):
+                    releases.prepare(
+                        self.github, self.registry, TestProvenance(), changed_spec, work
+                    )
+            self.assertEqual(retained, self.github.records)
         self.assertEqual(1, self.github.publishes)
 
     def test_alias_failure_is_retryable_and_not_reported_as_success(self):
@@ -384,7 +471,7 @@ class ProducerPolicyTests(unittest.TestCase):
             if args[0] == "rev-parse":
                 return b"1" * 40
             if args[0] == "ls-tree":
-                return b"release-format.json\n"
+                return b"release-format.json\n" if args[-1] == "release-format.json" else b""
             path = args[1].split(":", 1)[1]
             if path == "version.txt":
                 return lock["dataset_version"].encode()
@@ -397,6 +484,40 @@ class ProducerPolicyTests(unittest.TestCase):
         with patch.object(releases, "git", side_effect=read), patch.object(releases.subprocess, "run"):
             spec = releases.source_spec("v" + lock["dataset_version"])
             self.assertEqual(json.loads(rbac_bytes)["version"], spec["rbac_version"])
+            rbac_lock["snapshot"]["inventory"][0]["sha256"] = "0" * 64
+            with self.assertRaisesRegex(ValueError, "metadata differs from lock"):
+                releases.source_spec("v" + lock["dataset_version"])
+
+    def test_v2_tag_uses_separate_versioned_rbac_source_lock(self):
+        lock = datasets.read_json("datasets/selections.lock.json")
+        rbac_lock = datasets.read_json(rbac_demo_v2.LOCK_PATH.as_posix())
+        rbac_metadata_bytes = (datasets.ROOT / rbac_demo_v2.METADATA_PATH).read_bytes()
+
+        def read(*args):
+            if args[0] == "rev-parse":
+                return b"1" * 40
+            if args[0] == "ls-tree":
+                return (b"release-format.json\n" if args[-1] == "release-format.json"
+                        else b"datasets/rbac-demo-v2.lock.json\n")
+            path = args[1].split(":", 1)[1]
+            files = {
+                "version.txt": lock["dataset_version"].encode(),
+                ".release-please-manifest.json": {".": lock["dataset_version"]},
+                "release-format.json": {"format": releases.RELEASE_FORMAT_V2},
+                "datasets/definitions.json": datasets.read_json("datasets/definitions.json"),
+                "datasets/selections.lock.json": lock,
+                "datasets/rbac-demo-v2.lock.json": rbac_lock,
+                "datasets/rbac-demo-v2.json": rbac_metadata_bytes,
+                "source.lock.json": lock["source"],
+            }
+            value = files[path]
+            return value if isinstance(value, bytes) else datasets.encoded(value)
+
+        with patch.object(releases, "git", side_effect=read), patch.object(releases.subprocess, "run"):
+            spec = releases.source_spec("v" + lock["dataset_version"])
+            self.assertEqual("0.2.0", spec["rbac_version"])
+            self.assertEqual("datasets/rbac-demo-v2.lock.json", spec["rbac_lock_path"])
+            self.assertEqual("datasets/rbac-demo-v2.json", spec["rbac_metadata_path"])
             rbac_lock["snapshot"]["inventory"][0]["sha256"] = "0" * 64
             with self.assertRaisesRegex(ValueError, "metadata differs from lock"):
                 releases.source_spec("v" + lock["dataset_version"])

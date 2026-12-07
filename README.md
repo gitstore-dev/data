@@ -175,6 +175,10 @@ verify RBAC packages but does not apply them to a target. The current CLI
 `gs seed` reader is category-only and does not support either RBAC package
 format or the shared v2 envelope.
 
+The immutable root release `v0.2.0` retains its original demo archive and
+manifest digests. Future shared-v2 demo data uses its own dataset version and
+source lock; the legacy RBAC v1 source remains unchanged.
+
 ## Content and provenance
 
 Each file has complete author-writable frontmatter, two category-specific

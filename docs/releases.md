@@ -67,12 +67,17 @@ signed release is reused verbatim and does not depend on a later builder profile
 1. Merge reviewed changes using Conventional Commits. Release Please maintains
    the version PR, changelog, `version.txt`, `.release-please-manifest.json`, and
    the category dataset version in both definitions and selection lock. The
-   RBAC dataset version is independent of the release version: when RBAC data
-   changes, bump `datasets/rbac-demo.json` as appropriate and regenerate its
-   hash-bound lock with `python tools/rbac_demo.py lock` in the same reviewed
-   change. Release Please must not rewrite this hashed file without regenerating
-   the lock. The publisher checks the tagged metadata and lock, and builds only
-   after validating that lock. Do not change the separate Shopify taxonomy version.
+   RBAC dataset versions are independent of the release version. The legacy
+   `datasets/rbac-demo.json` and `datasets/rbac-demo.lock.json` remain a
+   separate v1 compatibility source. Future shared-v2 demo changes use
+   `datasets/rbac-demo-v2.json` and `datasets/rbac-demo-v2.lock.json`; after an
+   intentional change, bump its dataset version and regenerate both metadata
+   inventory and lock with `.venv/bin/python tools/rbac_demo_v2.py lock` in the
+   same reviewed change. Do not rewrite the published root `v0.2.0` assets; a
+   later root release carries future RBAC source. Release automation validates
+   the source lock belonging to the tagged format and supports older tags that
+   still have only the legacy lock. Do not change the separate Shopify taxonomy
+   version.
 2. Review and merge the Release Please PR. It creates the matching tag and draft
    release, then automatically dispatches publication from `main`. Any configured
    `data-release` environment approval still applies.
@@ -286,3 +291,41 @@ finalization, digest conflicts, 401 denial and checksum tampering. Its provenanc
 is explicitly synthetic. Real GitHub OIDC signing, environment permissions and
 GHCR organization access require the first approved dispatch; they are not
 claimed as locally exercised. No live release is published by these tests.
+
+The optional `PublishedV020OfflineResumeTests` replays the **actual** published
+`v0.2.0` bytes without retaining its archives in Git. Its fixture pins the
+tagged source commit, legacy RBAC lock selection, and SHA-256/size of every
+release asset. To run it offline, provide a local Git checkout containing
+`v0.2.0` and `origin/main`, plus a directory with all nine assets from that
+release. Provision those caches once (these commands require network access):
+
+```sh
+SOURCE="$HOME/.cache/gitstore-data/v020-source"
+ASSETS="$HOME/.cache/gitstore-data/v020-assets"
+mkdir -p "$(dirname "$SOURCE")" "$ASSETS"
+git clone --filter=blob:none --no-checkout https://github.com/gitstore-dev/data.git "$SOURCE"
+git -C "$SOURCE" fetch origin +refs/heads/main:refs/remotes/origin/main
+git -C "$SOURCE" fetch origin tag v0.2.0
+for path in datasets/definitions.json datasets/selections.lock.json version.txt \
+  .release-please-manifest.json source.lock.json release-format.json \
+  datasets/rbac-demo.lock.json datasets/rbac-demo.json; do
+  git -C "$SOURCE" show 99dc78758964952d3c1b5f8b5caa7ab34dc3a558:"$path" >/dev/null
+done
+gh release download v0.2.0 --repo gitstore-dev/data --dir "$ASSETS"
+```
+
+Then run the replay with those local caches only:
+
+```sh
+SOURCE="$HOME/.cache/gitstore-data/v020-source"
+ASSETS="$HOME/.cache/gitstore-data/v020-assets"
+GITSTORE_DATA_V020_SOURCE_REPO="$SOURCE" \
+GITSTORE_DATA_V020_ASSETS="$ASSETS" \
+  python -m unittest discover -s tests -p test_releases.py
+```
+
+The test itself performs no network or registry calls; the pinned asset verifier
+checks byte identity (including `provenance.jsonl`) while the GitHub/registry
+adapters are local fakes. This is a digest-pinned legacy resume regression, not a
+replacement for cryptographic attestation verification. Acquisition and
+cryptographic verification of the released provenance remain separate steps.

@@ -10,17 +10,17 @@ support RBAC or shared v2.
 
 ## Purpose and scope
 
-The seed is intended to supply reusable demo roles and bindings to generic
-groups. Roles express permissions; bindings associate those roles with group
-subjects. Keep these authorization resources separate from the Shopify
+The seed is intended to supply reusable demo roles and bindings to group
+subjects. Roles express permissions; bindings associate those roles with group
+identifiers. Keep these authorization resources separate from the Shopify
 `starter` and `full` category datasets: importing categories must not silently
 grant access, and an operator should be able to review the RBAC seed independently.
 Demo roles are examples, not a production authorization policy. Review each
 role's actual rules and scope against least privilege before use; do not assume
 that a role name fully describes its effective permissions.
 
-The dataset under `datasets/rbac-demo/` uses namespace-scoped
-resources, not cluster-wide roles or bindings:
+The legacy source under `datasets/rbac-demo/` remains dataset version `0.1.0`
+and uses namespace-scoped resources, not cluster-wide roles or bindings:
 
 | Resource | Name | Purpose |
 | --- | --- | --- |
@@ -31,19 +31,32 @@ The manifests omit namespace for portability. The target must support their
 effective namespace and scope; confirm the bundle requirements and target
 deployment before use.
 
-Group subjects are identifiers, not identity records. **Bindings create no
-users or groups** and do not assign group membership. `demo-readers` must
-already exist in the target identity provider. Subjects must match groups
-provided by that trusted identity provider, including the exact names
-and membership mapping used by that deployment. Configure an appropriate
-trusted mapping for `demo-readers` before applying the binding; do not assume
-arbitrary client-supplied group names are authenticated or that an importer
-can rewrite bindings. Changing verified payload bytes invalidates their
-original digest; a different group or policy also requires a compatible
-contract and verifier, not just an edited archive.
-If the target cannot establish trusted membership, do not apply the bindings
-as an access grant. Keep cluster-wide and namespace-scoped grants distinct and
-review the scope of each binding.
+Group subjects are exact identifiers, not identity records. **Bindings create
+no users or groups** and do not assign group membership. The legacy `0.1.0`
+subject is the bare `demo-readers`; the v2 `0.2.0` subject is
+`system:group:demo-readers`. On the pinned GitStore/Kratos path, that prefixed
+name is a trusted directory-group mapping, not a standardized group instance.
+The directory must provide and map the exact group name. The prefix does not
+prove that a group exists, that an actor belongs to it, or that a deployment
+uses the documented provider path. No startable production profile composing
+Scylla, OPA, `oidc-jwt`, and the Kratos user directory is established here; a
+quickstart identity overlay alone is not evidence that Kratos or OPA is selected.
+Group names are exact and case-sensitive; do not rewrite subjects or infer
+effective membership from profile data.
+
+The published root release `v0.2.0` remains unchanged: its demo dataset is
+`0.1.0`, its requirements list contains bare `demo-readers`, its archive digest
+is `sha256:dd4e3da88d95b32a22b079cea6e57a7743a7bd789c51879c3e2ea41e1060a94a`,
+and its OCI manifest digest is
+`sha256:2824dfd4bef2432aa0e0a83e74c733811af1f9a56206dabd1dfd3eb684b6f6ce`.
+Do not rebuild or replace those assets. The future v2 source and its lock are
+separate from the legacy source and lock.
+
+If the target cannot establish trusted membership, do not apply the binding as
+an access grant. Keep cluster-wide and namespace-scoped grants distinct and
+review the scope of each binding. The production baseline is a separate,
+unapproved proposal in [Prospective production RBAC baseline](rbac-production-baseline.md);
+it is not included in either demo package.
 
 ## Shared v2 package
 
@@ -54,12 +67,27 @@ bounds and preflight, is in [Shared seed bundle v2](seed-bundle-v2.md).
 The v2 dataset name is `demo-rbac`, while the v2 selection is `demo`; do not
 confuse these with the legacy v1 RBAC selection described below.
 
+The future demo source is dataset version `0.2.0` in
+`datasets/rbac-demo-v2.json`, with its resource files under `resources/access/`
+and digest lock in `datasets/rbac-demo-v2.lock.json`. The older source,
+`datasets/rbac-demo.json`, remains at version `0.1.0` for legacy compatibility.
+The v2 package's `requirements.groups` is derived from its exact
+`system:group:demo-readers` subject. This is only an identifier for the
+documented trusted directory-group path; it does not create or enroll a group.
+
 Build and verify locally from committed inputs:
 
 ```sh
+.venv/bin/python tools/rbac_demo_v2.py validate
 .venv/bin/python tools/bundles.py build --format v2 --dataset demo-rbac --output dist/demo-rbac-v2
 .venv/bin/python tools/bundles.py verify --package dist/demo-rbac-v2 --oci-digest sha256:<approved-manifest-digest>
 ```
+
+After an intentional v2 source or dataset-version change, regenerate both
+metadata inventory and lock with
+`.venv/bin/python tools/rbac_demo_v2.py lock`. The legacy dataset keeps its
+separate `.venv/bin/python tools/rbac_demo.py lock` command and unchanged v1
+verification rules.
 
 Verification is offline content/integrity validation, not a connection to a
 target and not an import. Require an independently approved archive or OCI

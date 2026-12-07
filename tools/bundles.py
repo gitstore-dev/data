@@ -642,13 +642,41 @@ def build(selection, output, package_format=FORMAT):
 
 
 def build_rbac(output, package_format=RBAC_FORMAT):
+    if package_format == V2_FORMAT:
+        import rbac_demo_v2
+        import seed_v2
+
+        paths = ["resources/access", "datasets/rbac-demo-v2.json", "datasets/rbac-demo-v2.lock.json",
+                 "tools/bundles.py", "tools/rbac_demo_v2.py", "tools/seed_v2.py",
+                 "tools/datasets.py", "tools/taxonomy.py", "schemas/category.schema.json",
+                 "requirements.txt", "LICENSE"]
+        status = subprocess.check_output(
+            ["git", "status", "--porcelain", "--untracked-files=all", "--", *paths], cwd=ROOT
+        )
+        require(not status.strip(), "commit RBAC v2 dataset and builder inputs before building")
+        revision = subprocess.check_output(
+            ["git", "rev-parse", "HEAD"], cwd=ROOT, text=True
+        ).strip()
+        lock_path = ROOT / rbac_demo_v2.LOCK_PATH
+        lock_sha256 = sha256(lock_path.read_bytes())
+        current = rbac_demo_v2.snapshot()
+        rbac_demo_v2.verify_lock(current)
+        require(sha256(lock_path.read_bytes()) == lock_sha256,
+                "RBAC v2 lock changed during validation")
+        for item in current["inventory"]:
+            actual = file_hash(ROOT / item["path"], MAX_METADATA)
+            require(actual == {"digest": "sha256:" + item["sha256"], "size": item["bytes"]},
+                    "RBAC v2 inputs changed after lock validation")
+        inputs = {item["path"]: ROOT / item["path"] for item in current["resources"]}
+        inputs["LICENSE"] = ROOT / "LICENSE"
+        metadata = rbac_demo_v2.metadata()
+        return seed_v2.build(output, metadata, inputs, revision, lock_sha256, rbac=True)
+
     import rbac_demo
 
     paths = ["datasets/rbac-demo", "datasets/rbac-demo.json", "datasets/rbac-demo.lock.json",
              "tools/bundles.py", "tools/rbac_demo.py", "tools/datasets.py", "tools/taxonomy.py",
              "requirements.txt", "LICENSE"]
-    if package_format == V2_FORMAT:
-        paths.extend(["tools/seed_v2.py", "schemas/category.schema.json"])
     status = subprocess.check_output(["git", "status", "--porcelain", "--untracked-files=all", "--", *paths], cwd=ROOT)
     require(not status.strip(), "commit RBAC dataset and builder inputs before building")
     revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
@@ -668,9 +696,6 @@ def build_rbac(output, package_format=RBAC_FORMAT):
             == [{key: item[key] for key in ("path", "bytes", "sha256")} for item in current["inventory"]
                 if item["path"] in inputs],
             "RBAC inputs changed after lock validation")
-    if package_format == V2_FORMAT:
-        import seed_v2
-        return seed_v2.build(output, metadata, inputs, revision, lock_sha256, rbac=True)
     return write_package(output, metadata, inputs, revision, lock_sha256, package_format=RBAC_FORMAT)
 
 
