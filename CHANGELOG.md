@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.3.0](https://github.com/gitstore-dev/data/compare/v0.2.0...v0.3.0) (2026-12-07)
+
+
+### Features
+
+* isolate versioned demo authorization groups ([6d90f2b](https://github.com/gitstore-dev/data/commit/6d90f2b8ebeb74e60775f654c3c3fbf014452ea1))
+* isolate versioned demo authorization groups ([3fea65c](https://github.com/gitstore-dev/data/commit/3fea65cd63aefb32785accd732bb20398f98d67b))
+
 ## [0.2.0](https://github.com/gitstore-dev/data/compare/v0.1.0...v0.2.0) (2026-12-07)
 
 
