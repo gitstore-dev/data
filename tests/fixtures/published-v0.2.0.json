@@ -1,0 +1,42 @@
+{
+  "tag": "v0.2.0",
+  "source_commit": "99dc78758964952d3c1b5f8b5caa7ab34dc3a558",
+  "assets": {
+    "gitstore-categories-0.2.0-full.oci.json": {
+      "sha256": "fdfdba42e5aaed8873bfdee84ca795a388d893eb11904735511fd876682ba1f4",
+      "bytes": 940
+    },
+    "gitstore-categories-0.2.0-full.tar.gz": {
+      "sha256": "df74b4dd23e3a0a5d1ce9154c94bc31118d00472f253c1ca5b00d8db9dc75e78",
+      "bytes": 12881044
+    },
+    "gitstore-categories-0.2.0-starter.oci.json": {
+      "sha256": "a7bc8853a68f616730422bc1b571046c3f7c589f5e358e60342c784a5569bc3d",
+      "bytes": 940
+    },
+    "gitstore-categories-0.2.0-starter.tar.gz": {
+      "sha256": "fe38f3b74f568421520e26d434f39023bef82946e09c93097fafdbb78371427a",
+      "bytes": 58853
+    },
+    "gitstore-rbac-0.2.0-demo.oci.json": {
+      "sha256": "2824dfd4bef2432aa0e0a83e74c733811af1f9a56206dabd1dfd3eb684b6f6ce",
+      "bytes": 936
+    },
+    "gitstore-rbac-0.2.0-demo.tar.gz": {
+      "sha256": "dd4e3da88d95b32a22b079cea6e57a7743a7bd789c51879c3e2ea41e1060a94a",
+      "bytes": 1798
+    },
+    "provenance.jsonl": {
+      "sha256": "eda632fb319e3750333ffb0f826c281bdfe78f4d5c20c8ea2e0ca7adea3512b5",
+      "bytes": 12069
+    },
+    "release.json": {
+      "sha256": "3efa333fda2e8513950e775cf57fa8853ce6c6f506ee8b847ae2ec7c905bb9a2",
+      "bytes": 6352
+    },
+    "SHA256SUMS": {
+      "sha256": "8a9991e7b91e27e8a9f37b6f8bd6acdbb096839e4c77a608a96fad89c6442471",
+      "bytes": 703
+    }
+  }
+}

@@ -1,0 +1,46 @@
+{
+  "lock_version": 1,
+  "snapshot": {
+    "dataset_version": "0.2.0",
+    "selection": "demo",
+    "resources": [
+      {
+        "path": "resources/access/demo-repository-reader.yaml",
+        "apiVersion": "rbac.authorization.gitstore.dev/v1beta1",
+        "kind": "Role",
+        "name": "demo-repository-reader",
+        "bytes": 178,
+        "sha256": "ab93a3f7c3173fab153c6c1ce76f0ba3ff9fbe9c76010b23c311144f6e3c7cb9",
+        "depends_on": []
+      },
+      {
+        "path": "resources/access/demo-repository-reader-binding.yaml",
+        "apiVersion": "rbac.authorization.gitstore.dev/v1beta1",
+        "kind": "RoleBinding",
+        "name": "demo-repository-reader-binding",
+        "bytes": 252,
+        "sha256": "9f16e8f93ccc37707f13429773a3eda47ed4e98798e21747925d0aea3cc434b5",
+        "depends_on": [
+          "resources/access/demo-repository-reader.yaml"
+        ]
+      }
+    ],
+    "inventory": [
+      {
+        "path": "datasets/rbac-demo-v2.json",
+        "bytes": 839,
+        "sha256": "5091d6b1f22403a9d8edcaa2c95bd06f46e4424c8feb1607101910d426f938ad"
+      },
+      {
+        "path": "resources/access/demo-repository-reader-binding.yaml",
+        "bytes": 252,
+        "sha256": "9f16e8f93ccc37707f13429773a3eda47ed4e98798e21747925d0aea3cc434b5"
+      },
+      {
+        "path": "resources/access/demo-repository-reader.yaml",
+        "bytes": 178,
+        "sha256": "ab93a3f7c3173fab153c6c1ce76f0ba3ff9fbe9c76010b23c311144f6e3c7cb9"
+      }
+    ]
+  }
+}

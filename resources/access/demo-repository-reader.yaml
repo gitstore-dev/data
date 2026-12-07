@@ -1,0 +1,8 @@
+apiVersion: rbac.authorization.gitstore.dev/v1beta1
+kind: Role
+metadata:
+  name: demo-repository-reader
+spec:
+  rules:
+    - resources: [repository/contents]
+      verbs: [read]

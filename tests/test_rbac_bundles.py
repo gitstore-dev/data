@@ -173,6 +173,14 @@ class RbacBundleTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "stale"):
                 bundles.build_rbac(self.root / "stale")
 
+    def test_v2_builder_uses_the_separate_versioned_source(self):
+        output = self.root / "v2"
+        with patch.object(bundles.subprocess, "check_output", side_effect=[b"", "a" * 40]):
+            identity = bundles.build_rbac(output, bundles.V2_FORMAT)
+        bundle = bundles.verify_package(output, identity["oci_manifest"]["digest"])
+        self.assertEqual("0.2.0", bundle["dataset"]["version"])
+        self.assertEqual(["system:group:demo-readers"], bundle["requirements"]["groups"])
+
     @staticmethod
     def read_package_file(package, name):
         with tarfile.open(package / "seed.tar.gz") as archive:

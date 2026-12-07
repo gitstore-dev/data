@@ -50,6 +50,15 @@ are `(apiVersion, kind, name)`; paths are unique. Every resource file must
 appear in both inventories and match its declared bytes and digest. No extra
 files are allowed.
 
+Group subject names are exact identifiers, not DNS resource names. This
+package profile accepts nonblank, valid UTF-8 names up to 256 bytes without
+control characters; it does not case-fold or Unicode-normalize them. The
+`requirements.groups` list must be the sorted, unique set of exact subject
+names. These are v2 package-validation limits, not a complete statement of a
+target server's binding validator, trusted identity sources, or effective
+principal rules. A syntactically valid name does not prove that the target
+trusts, recognizes, or assigns that group.
+
 In addition to the v1 category and demo-RBAC paths, resources may use
 `resources/<optional-components>/<name>.md` or `.yaml`: lowercase ASCII
 alphanumeric and hyphen components only, at most 100 path bytes. Resource files are bounded
@@ -72,6 +81,12 @@ The exact allowed `(apiVersion, kind)` pairs are:
   with name-only metadata and no namespace. Roles have bounded resource/verb
   rule lists. Bindings reference an earlier bundled Role and bounded Group
   subjects. Every distinct subject name must appear in `requirements.groups`.
+  Subject names are compared exactly; namespace-looking strings do not declare
+  standardized groups. For the pinned GitStore authorization-group contract,
+  `system:group:<name>` denotes a trusted directory-group mapping on the
+  documented Kratos path, not a catalog of pre-created groups. The name
+  `demo-readers` is not standardized, and a bare `demo-readers` subject does
+  not match `system:group:demo-readers`.
 
 The envelope permits new dataset names, selections, resource names, rules,
 and paths within these profiles without changing the consumer. It does not

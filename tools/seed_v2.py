@@ -1,6 +1,7 @@
 """Shared, data-only seed v2 envelope and supported resource profiles."""
 import json
 import re
+import unicodedata
 
 import yaml
 from jsonschema import Draft202012Validator
@@ -9,6 +10,17 @@ import bundles as b
 
 NAME = r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
 SUPPORTED = {(b.API, "CategoryTaxonomy"), (b.RBAC_API, "Role"), (b.RBAC_API, "RoleBinding")}
+
+
+def valid_group_name(value):
+    if not isinstance(value, str) or not value.strip():
+        return False
+    try:
+        if len(value.encode("utf-8")) > 256:
+            return False
+    except UnicodeEncodeError:
+        return False
+    return not any(unicodedata.category(char) == "Cc" for char in value)
 
 
 def build(output, old, inputs, commit, lock, rbac):
@@ -90,8 +102,8 @@ def validate_manifest(bundle, content, capabilities, resource_apis):
     b.require(req["capabilities"] == ([b.CAPABILITY] if b.API in req["resource_apis"] else [])
               and req["scope"] == "repository" and req["namespace"] == "repository",
               "unsupported capability or scope")
-    b.require(isinstance(req["groups"], list) and all(isinstance(g, str) and re.fullmatch(NAME, g)
-              for g in req["groups"]) and req["groups"] == sorted(set(req["groups"])),
+    b.require(isinstance(req["groups"], list) and all(valid_group_name(g) for g in req["groups"])
+              and req["groups"] == sorted(set(req["groups"])),
               "invalid group prerequisites")
     if capabilities is None and resource_apis is not None and not req["capabilities"]:
         capabilities = []
@@ -189,8 +201,8 @@ def verify_resources(metadata, bundle, actual, read_document):
                 b.require(isinstance(subjects, list) and 0 < len(subjects) <= 1000, "invalid subjects")
                 for subject in subjects:
                     b.keys(subject, "kind name")
-                    b.require(subject["kind"] == "Group" and isinstance(subject["name"], str)
-                              and re.fullmatch(NAME, subject["name"]), "unsupported subject")
+                    b.require(subject["kind"] == "Group" and valid_group_name(subject["name"]),
+                              "unsupported subject")
                     groups.add(subject["name"])
         b.require(all(dep in seen for dep in deps), "missing or unordered dependency")
         b.require(record["depends_on"] == [seen[dep] for dep in deps], "declared dependency mismatch")

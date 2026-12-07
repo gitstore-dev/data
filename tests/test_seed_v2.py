@@ -76,6 +76,40 @@ class SharedSeedTests(unittest.TestCase):
                 self.package("bad", metadata=metadata, context=context)
             self.assertFalse((self.root / "bad").exists())
 
+    def test_group_names_are_exact_bounded_identifiers_not_dns_names(self):
+        path = "resources/access/binding.yaml"
+        for index, group in enumerate(("system:group:demo-readers", "Team:Sales", "System:staff",
+                                       "é:Readers", "e\u0301:Readers")):
+            inputs = dict(self.inputs)
+            inputs[path] = inputs[path].replace(
+                b"name: staff", f'name: "{group}"'.encode("utf-8")
+            )
+            metadata = copy.deepcopy(self.metadata)
+            record = metadata["inventory"][-1]
+            record["bytes"] = len(inputs[path])
+            record["sha256"] = bundles.sha256(inputs[path])
+            context = {**self.context, "groups": [group]}
+            result = self.package(f"group-{index}", metadata=metadata,
+                                  inputs=inputs, context=context)
+            bundle = bundles.verify_package(
+                self.root / f"group-{index}", result["oci_manifest"]["digest"]
+            )
+            self.assertEqual([group], bundle["requirements"]["groups"])
+
+        for group in ("", " \t ", "bad\nname", "x" * 257):
+            inputs = dict(self.inputs)
+            inputs[path] = inputs[path].replace(
+                b"name: staff", b"name: " + json.dumps(group).encode("utf-8")
+            )
+            metadata = copy.deepcopy(self.metadata)
+            record = metadata["inventory"][-1]
+            record["bytes"] = len(inputs[path])
+            record["sha256"] = bundles.sha256(inputs[path])
+            context = {**self.context, "groups": [group]}
+            with self.subTest(group=repr(group)), self.assertRaises(ValueError):
+                self.package("invalid-group", metadata=metadata, inputs=inputs, context=context)
+            self.assertFalse((self.root / "invalid-group").exists())
+
     def test_existing_rbac_conversion(self):
         paths = ["datasets/rbac-demo/demo-repository-reader.yaml",
                  "datasets/rbac-demo/demo-repository-reader-binding.yaml", "LICENSE"]

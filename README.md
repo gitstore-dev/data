@@ -164,7 +164,7 @@ or dependencies.
 ## RBAC demo seed
 
 The RBAC demo is available through the shared `gitstore.seed/v2` envelope;
-the separate `gitstore.rbac-seed/v1` format remains a legacy contract.
+the separate `gitstore.rbac-seed/v1` format is also supported by the data tools.
 See the [RBAC seed guide](docs/rbac-seed.md) for both formats, identity
 prerequisites, preflight and CLI compatibility.
 
@@ -174,6 +174,11 @@ them for the target before granting access. The data repository can build and
 verify RBAC packages but does not apply them to a target. The current CLI
 `gs seed` reader is category-only and does not support either RBAC package
 format or the shared v2 envelope.
+
+The immutable root release `v0.2.0` retains its original demo archive and
+manifest digests: its shared-v2 bundle contains demo dataset `0.1.0` with
+subject `demo-readers`. Future shared-v2 demo data uses its own dataset version
+and source lock; the existing RBAC v1 source remains unchanged.
 
 ## Content and provenance
 
