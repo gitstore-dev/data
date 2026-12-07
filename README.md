@@ -2,7 +2,7 @@
 
 A reusable English category catalog derived from Shopify Standard Product
 Taxonomy **2026-11**: **64,292 categories, 26 departments**. This initial
-dataset contains CategoryTaxonomy resources only.
+category dataset contains CategoryTaxonomy resources only.
 
 ## Use with GitStore
 
@@ -143,8 +143,24 @@ The [release workflow](docs/releases.md) builds at release time and publishes
 versioned GHCR artifacts plus matching GitHub Release archives/checksums and
 producer provenance. Release Please maintains version PRs and automatically
 starts publication from `main` after creating a release tag and draft. Manual
-dispatch supports recovery; tests/builds do not publish. Resumable `gs seed` remains CLI work. Core
-GitStore binaries/images receive no data, third-party binaries or dependencies.
+dispatch supports recovery; tests/builds do not publish. The CLI implements
+resumable `gs seed` for the category bundle
+([CLI PR #87](https://github.com/gitstore-dev/cli/pull/87)); RBAC bundle support
+is a separate compatibility handoff. Check CLI release availability before use.
+Core GitStore binaries/images receive no data, third-party binaries or dependencies.
+
+## RBAC demo seed
+
+The separate `gitstore.rbac-seed/v1` bundle provides a reusable role and a
+generic group binding without adding authorization resources to the Shopify
+category selections. The current CLI category reader rejects this RBAC format;
+see the [RBAC seed guide](docs/rbac-seed.md) for its contract, identity
+prerequisites, preflight and CLI handoff.
+
+Bindings do not create users or groups. Their group subjects must correspond to
+groups supplied by the deployment's trusted identity provider; review and adapt
+them for the target before granting access. The category bundle commands above
+operate on category selections, not RBAC.
 
 ## Content and provenance
 

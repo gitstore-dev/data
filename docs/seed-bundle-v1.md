@@ -8,6 +8,10 @@ are separate identities. Unknown package formats, resource APIs and media types
 must be rejected before resource writes. These vendor media types are defined
 here; no IANA registration is claimed.
 
+This contract is category-specific. The separate RBAC demo bundle is not an
+additional allowed payload under this contract; see
+[RBAC demo seed](rbac-seed.md).
+
 ## OCI representation
 
 Use the [OCI 1.1 artifact conventions](https://github.com/opencontainers/image-spec/blob/v1.1.1/manifest.md#guidelines-for-artifact-usage)

@@ -1,0 +1,11 @@
+apiVersion: rbac.authorization.gitstore.dev/v1beta1
+kind: RoleBinding
+metadata:
+  name: demo-repository-reader-binding
+spec:
+  roleRef:
+    kind: Role
+    name: demo-repository-reader
+  subjects:
+    - kind: Group
+      name: demo-readers
