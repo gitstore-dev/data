@@ -1,0 +1,37 @@
+{
+  "lock_version": 1,
+  "snapshot": {
+    "apiVersion": "gitstore.rbac-seed/v1",
+    "id": "demo-rbac",
+    "dataset_version": "0.1.0",
+    "resources": [
+      {
+        "kind": "Role",
+        "name": "demo-repository-reader",
+        "path": "datasets/rbac-demo/demo-repository-reader.yaml"
+      },
+      {
+        "kind": "RoleBinding",
+        "name": "demo-repository-reader-binding",
+        "path": "datasets/rbac-demo/demo-repository-reader-binding.yaml"
+      }
+    ],
+    "inventory": [
+      {
+        "path": "datasets/rbac-demo.json",
+        "bytes": 697,
+        "sha256": "d819d74624fdd35b3caefae9df2ed192b58f032babcde573b610c9ec9e264058"
+      },
+      {
+        "path": "datasets/rbac-demo/demo-repository-reader-binding.yaml",
+        "bytes": 239,
+        "sha256": "6eaff9733d378503b47deddf5cdcb07d6c9b13eebebee5643887201624fde81e"
+      },
+      {
+        "path": "datasets/rbac-demo/demo-repository-reader.yaml",
+        "bytes": 194,
+        "sha256": "01984c22af00250aa76538bbc983debc2dd63557c56c204fd4d1575055155b64"
+      }
+    ]
+  }
+}

@@ -66,6 +66,15 @@ class GitHub:
                 return matches[0] if matches else None
         raise ValueError("release lookup exceeded bounded pagination; absence unresolved")
 
+    def published_releases(self):
+        result = []
+        for page in range(1, 101):
+            values = self.request("GET", f"/releases?per_page=100&page={page}")
+            result.extend(value for value in values if not value["draft"] and not value["prerelease"])
+            if len(values) < 100:
+                return result
+        raise ValueError("release listing exceeded bounded pagination")
+
     def assets(self, release):
         result = []
         for page in range(1, 4):

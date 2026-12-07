@@ -4,6 +4,7 @@ import json
 import shutil
 import sys
 import tempfile
+import tarfile
 import unittest
 import urllib.error
 import urllib.request
@@ -15,6 +16,8 @@ import bundles
 import datasets
 import release_api
 import releases
+import rbac_demo
+import seed_v2
 from release_fakes import FakeGitHub, FakeRegistry, TestProvenance, fixture_release
 
 
@@ -206,6 +209,118 @@ class PublicationTests(unittest.TestCase):
             self.assertFalse(secrets.keys() & call.kwargs["env"].keys())
 
 
+class V2PublicationTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.shared = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(cls.shared.cleanup)
+        root = Path(cls.shared.name).resolve()
+        spec, old_assets = fixture_release(root / "old")
+        with tarfile.open(old_assets / releases.names(spec["version"])["starter"]["archive"], "r:gz") as archive:
+            metadata = json.load(archive.extractfile("dataset.json"))
+        spec["version"], spec["tag"], spec["format"] = "1.2.0", "v1.2.0", releases.RELEASE_FORMAT_V2
+        spec["lock"]["dataset_version"] = metadata["dataset_version"] = spec["version"]
+        spec["lock_sha256"] = datasets.sha256(datasets.encoded(spec["lock"]))
+        snapshot = rbac_demo.snapshot()
+        lock_bytes = (datasets.ROOT / "datasets/rbac-demo.lock.json").read_bytes()
+        spec.update(rbac_version=snapshot["dataset_version"], rbac_lock_sha256=datasets.sha256(lock_bytes),
+                    rbac_lock=json.loads(lock_bytes))
+        layouts = {}
+        inputs = {item["path"]: datasets.ROOT / item["path"] for item in [*metadata["inventory"], *metadata["licenses"]]}
+        for selection in ("starter", "full"):
+            metadata["selection"] = selection
+            layouts[selection] = root / "built" / selection
+            seed_v2.build(layouts[selection], metadata, inputs, spec["commit"], spec["lock_sha256"], False)
+        rbac_inputs = {item["path"]: datasets.ROOT / item["path"] for item in snapshot["resources"]}
+        rbac_inputs["LICENSE"] = datasets.ROOT / "LICENSE"
+        rbac_metadata = bundles.rbac_metadata(snapshot["dataset_version"], rbac_inputs)
+        layouts["demo"] = root / "built/demo"
+        seed_v2.build(layouts["demo"], rbac_metadata, rbac_inputs, spec["commit"], spec["rbac_lock_sha256"], True)
+        cls.spec = spec
+        cls.canonical = root / "assets"
+        releases.stage_assets(spec, layouts, cls.canonical, releases.REGISTRY)
+        TestProvenance.sign(cls.canonical)
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name).resolve()
+        self.assets = self.root / "assets"
+        shutil.copytree(self.canonical, self.assets)
+        self.github = FakeGitHub(self.spec)
+        self.github.published_releases = lambda: [] if self.github.value is None or self.github.value["draft"] else [
+            {"tag_name": self.spec["tag"], "draft": False, "prerelease": False}]
+        self.registry = FakeRegistry()
+        self.category = FakeRegistry(releases.CATEGORY_REGISTRY)
+        self.rbac = FakeRegistry(releases.RBAC_REGISTRY)
+        self.registry.for_selection = lambda selection: self.rbac if selection == "demo" else self.category
+        def promote(tag, digest, previous):
+            datasets.require(self.category.probe(tag) == previous, "alias changed")
+            self.category.tags[tag] = digest
+        self.category.promote = promote
+        self.attempt = 0
+
+    def publish(self):
+        self.attempt += 1
+        releases.publish(self.github, self.registry, TestProvenance(), self.spec, self.assets,
+                         self.root / f"verified-{self.attempt}")
+
+    def test_v2_publish_and_retry_with_independent_rbac_version(self):
+        self.assertNotEqual(self.spec["version"], self.spec["rbac_version"])
+        self.publish()
+        self.assertEqual(9, len(self.github.records))
+        self.assertEqual(self.category.tags["1.2.0-starter"], self.category.tags["latest"])
+        self.assertIn("1.2.0-demo", self.rbac.tags)
+        retained = copy.deepcopy(self.github.records)
+        self.publish()
+        self.assertEqual(retained, self.github.records)
+        self.assertEqual(1, self.github.publishes)
+
+    def test_alias_failure_is_retryable_and_not_reported_as_success(self):
+        with patch.object(self.category, "promote", side_effect=ValueError("alias unavailable")):
+            with self.assertRaisesRegex(ValueError, "alias unavailable"):
+                self.publish()
+        self.assertFalse(self.github.value["draft"])
+        self.publish()
+        self.assertEqual(self.category.tags["latest"], self.category.tags["1.2.0-starter"])
+
+    def test_older_retry_and_unknown_external_alias_fail_closed(self):
+        self.publish()
+        newer = {"tag_name": "v1.3.0", "draft": False, "prerelease": False}
+        old_listing = self.github.published_releases
+        self.github.published_releases = lambda: old_listing() + [newer]
+        self.category.tags["1.3.0-starter"] = "sha256:" + "a" * 64
+        self.category.tags["latest"] = self.category.tags["1.3.0-starter"]
+        self.publish()
+        self.assertEqual(self.category.tags["latest"], self.category.tags["1.3.0-starter"])
+        self.category.tags["latest"] = "sha256:" + "b" * 64
+        with self.assertRaisesRegex(ValueError, "newer release exists"):
+            self.publish()
+        self.github.published_releases = old_listing
+        with self.assertRaisesRegex(ValueError, "unknown digest"):
+            self.publish()
+
+    def test_v2_category_inventory_must_match_source_lock(self):
+        record = json.loads((self.assets / "release.json").read_bytes())["selections"][0]
+        layout = self.root / "restored"
+        releases.restore_layout(self.assets, record, layout, bundles.V2_FORMAT)
+        spec = copy.deepcopy(self.spec)
+        spec["lock"]["selections"]["starter"]["inventory_sha256"] = "0" * 64
+        with self.assertRaisesRegex(ValueError, "category inventory differs"):
+            releases.verify_layout(layout, spec, "starter")
+
+    def test_prerelease_does_not_promote_alias(self):
+        spec = dict(self.spec, tag="v1.2.0-rc.1", version="1.2.0-rc.1")
+        self.github.spec = spec
+        with patch.object(releases, "verify_assets", return_value=({"selections": []}, {})), \
+             patch.object(releases, "remote_assets", return_value={}), \
+             patch.object(releases, "asset_names", return_value=set()), \
+             patch.object(releases, "upload_assets"), \
+             patch.object(releases, "promote_latest") as promote:
+            releases.publish(self.github, self.registry, TestProvenance(), spec, self.assets, self.root / "unused")
+        promote.assert_not_called()
+
+
 class ProducerPolicyTests(unittest.TestCase):
     def context(self):
         return {"GITHUB_ACTIONS": "true", "GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_REPOSITORY": releases.REPO,
@@ -233,6 +348,8 @@ class ProducerPolicyTests(unittest.TestCase):
         def read(*args):
             if args[0] == "rev-parse":
                 return b"1111111111111111111111111111111111111111\n"
+            if args[0] == "ls-tree":
+                return b""
             path = args[1].split(":", 1)[1]
             if path == "version.txt":
                 return automation_version.encode()
@@ -257,6 +374,32 @@ class ProducerPolicyTests(unittest.TestCase):
                 releases.subprocess, "run", side_effect=releases.subprocess.CalledProcessError(1, "git merge-base")):
             with self.assertRaises(releases.subprocess.CalledProcessError):
                 releases.source_spec("v0.1.0")
+
+    def test_v2_tag_requires_actual_rbac_metadata_lock_and_independent_version(self):
+        lock = datasets.read_json("datasets/selections.lock.json")
+        definitions = datasets.read_json("datasets/definitions.json")
+        rbac_lock = datasets.read_json("datasets/rbac-demo.lock.json")
+        rbac_bytes = (datasets.ROOT / "datasets/rbac-demo.json").read_bytes()
+        def read(*args):
+            if args[0] == "rev-parse":
+                return b"1" * 40
+            if args[0] == "ls-tree":
+                return b"release-format.json\n"
+            path = args[1].split(":", 1)[1]
+            if path == "version.txt":
+                return lock["dataset_version"].encode()
+            if path == "datasets/rbac-demo.json":
+                return rbac_bytes
+            return datasets.encoded({".release-please-manifest.json": {".": lock["dataset_version"]},
+                "release-format.json": {"format": releases.RELEASE_FORMAT_V2},
+                "datasets/definitions.json": definitions, "datasets/selections.lock.json": lock,
+                "datasets/rbac-demo.lock.json": rbac_lock, "source.lock.json": lock["source"]}[path])
+        with patch.object(releases, "git", side_effect=read), patch.object(releases.subprocess, "run"):
+            spec = releases.source_spec("v" + lock["dataset_version"])
+            self.assertEqual(json.loads(rbac_bytes)["version"], spec["rbac_version"])
+            rbac_lock["snapshot"]["inventory"][0]["sha256"] = "0" * 64
+            with self.assertRaisesRegex(ValueError, "metadata differs from lock"):
+                releases.source_spec("v" + lock["dataset_version"])
 
     def test_redirects_strip_cross_origin_credentials_and_reject_non_github_targets(self):
         request = urllib.request.Request("https://api.github.com/asset", headers={"Authorization": "Bearer test-only"})

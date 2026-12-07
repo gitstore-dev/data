@@ -1,0 +1,26 @@
+{
+  "apiVersion": "gitstore.rbac-seed/v1",
+  "id": "demo-rbac",
+  "version": "0.1.0",
+  "scope": "repository",
+  "resources": [
+    {
+      "kind": "Role",
+      "name": "demo-repository-reader",
+      "path": "datasets/rbac-demo/demo-repository-reader.yaml"
+    },
+    {
+      "kind": "RoleBinding",
+      "name": "demo-repository-reader-binding",
+      "path": "datasets/rbac-demo/demo-repository-reader-binding.yaml"
+    }
+  ],
+  "subjects": [
+    {
+      "kind": "Group",
+      "name": "demo-readers",
+      "mustExist": true
+    }
+  ],
+  "identityPrerequisite": "The demo-readers group must already exist; a RoleBinding grants access to an existing subject and does not create identities."
+}
