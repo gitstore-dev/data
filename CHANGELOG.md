@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.2.0](https://github.com/gitstore-dev/data/compare/v0.1.0...v0.2.0) (2026-12-07)
+
+
+### Features
+
+* add demo RBAC seed bundle ([cea61b4](https://github.com/gitstore-dev/data/commit/cea61b40aac802f2e0112932506ccefbd5c50af8))
+* add shared seed contract and coordinated releases ([81e20b7](https://github.com/gitstore-dev/data/commit/81e20b7eb59c1c0045336f4b755b61640bb62992))
+* add shared seed contract and coordinated releases ([2bbc762](https://github.com/gitstore-dev/data/commit/2bbc762230f89be82b5da6a56797021a7ff9d6e1))
+
 ## 0.1.0 (2026-11-25)
 
 
